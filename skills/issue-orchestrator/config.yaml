@@ -41,8 +41,10 @@ orchestrator:
     # Ends the agent pipeline; no stage runs on an issue carrying it.
     # Blockers carrying it are auto-unblocked (see blocked_guard.unblock_labels).
     done: "ready-for-human"
-    # Escalation target: applied when a looped stage exceeds max_iterations,
-    # or when a configured stage skill cannot be found. No further transitions.
+    # Escalation target: applied ONLY when a looped stage reaches its
+    # max_iterations limit (loop >= max_iterations) — never on plain skill
+    # failures, which use the stage's failure transition instead.
+    # No further transitions.
     escalation: "for-human-review"
 
   # Blocked-issue guard rail: never start an issue blocked by open work.
@@ -136,29 +138,28 @@ labels:
     skill: done
     transitions: []
 
-  # Fallback: hunt-bugs failed, restart from implement (max 3 times)
+  # Fallback: hunt-bugs failed, restart from implement (max 3 times).
+  # on_max_reached (below) is the ONLY path to for-human-review: it applies
+  # when the loop reaches max_iterations. There is no plain failure
+  # transition — an implement failure here just increments the loop and the
+  # stage retries.
   failed-hunt-bugs:
     skill: implement
     transitions:
       - label: ready-for-code-simplify
         condition: success
-      - label: for-human-review
-        condition: failure
-        when: loop_max_reached
     loop:
       max_iterations: 3
       tracked: true
       on_max_reached: for-human-review
 
-  # Fallback: spec-review failed, restart from implement (max 3 times)
+  # Fallback: spec-review failed, restart from implement (max 3 times).
+  # Same rule: for-human-review applies only via on_max_reached.
   failed-spec-review:
     skill: implement
     transitions:
       - label: ready-for-code-simplify
         condition: success
-      - label: for-human-review
-        condition: failure
-        when: loop_max_reached
     loop:
       max_iterations: 3
       tracked: true
