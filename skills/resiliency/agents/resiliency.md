@@ -93,6 +93,15 @@ logger.info("Processing request", { userId, requestId, timestamp: Date.now() });
 ### If improvements needed:
 Apply the changes, commit to the integration branch, then signal `success`. Document what you changed.
 
+Before committing, run the project's unit test suite to confirm your hardening changes haven't broken anything:
+
+```bash
+# Discover the project's test command (package.json "test" script, pytest, cargo test, etc.)
+npm test
+```
+
+If any test fails, fix the regression before committing. Never weaken, skip, or delete tests to make them pass.
+
 ### If no improvements needed:
 ```
 ## Resiliency Review

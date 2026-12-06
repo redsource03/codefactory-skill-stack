@@ -104,6 +104,14 @@ logger.info("Processing request", { userId, requestId, timestamp: Date.now() });
 - Missing patterns are applied
 - No new observability gaps are introduced
 - The code is production-ready
+- **Run the project's unit test suite** and confirm it passes:
+
+  ```bash
+  # Discover the project's test command (package.json "test" script, pytest, cargo test, etc.)
+  npm test
+  ```
+
+  If any test fails after applying hardening changes, fix the regression before proceeding. Never weaken or delete tests to make them pass.
 
 ### 7. Document
 

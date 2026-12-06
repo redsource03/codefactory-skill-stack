@@ -105,3 +105,16 @@ After the review:
 - Medium/High effort: leave a structured PR comment with findings and severity
 - If bugs found → signal `failure` (orchestrator adds `failed-hunt-bugs` label)
 - If clean → signal `success` (orchestrator transitions to `ready-for-hardening`)
+
+## Validate with Unit Tests
+
+Before reporting, run the project's unit test suite to confirm the changes under review haven't broken anything:
+
+```bash
+# Discover the project's test command (package.json "test" script, pytest, cargo test, etc.)
+npm test
+```
+
+- Tests pass → include a "**Tests:** passing" line in your report.
+- Tests fail → the failures are findings. Report them (severity Critical) with the failing test names and output, then signal `failure`.
+- Never weaken, skip, or delete tests to make the review pass.

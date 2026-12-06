@@ -80,6 +80,15 @@ You receive context from the orchestrator:
 
 ## Reporting
 
+Before reporting, run the project's unit test suite to confirm the changes haven't broken anything:
+
+```bash
+# Discover the project's test command (package.json "test" script, pytest, cargo test, etc.)
+npm test
+```
+
+If tests fail, the failures are findings — report them (severity Critical) with the failing test names, then signal `failure`. Never weaken, skip, or delete tests to make the review pass.
+
 ### If bugs found:
 Comment on the PR with:
 ```

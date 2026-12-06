@@ -54,7 +54,14 @@ This skill is invoked by the issue-orchestrator after the `implement` stage comp
    - Prioritize "fewer lines" over readability (e.g., nested ternaries, dense one-liners)
    - Make the code harder to debug or extend
 
-7. **Verify** — Ensure the refined code is simpler and more maintainable than the original.
+7. **Verify** — Ensure the refined code is simpler and more maintainable than the original, then run the project's unit test suite to prove nothing broke:
+
+   ```bash
+   # Discover the project's test command (package.json "test" script, pytest, cargo test, etc.)
+   npm test
+   ```
+
+   If any test fails, the refactoring changed behavior — revert the offending change or fix it before proceeding. Never move on with a failing test suite, and never weaken or delete tests to make them pass.
 
 8. **Document** — Document only significant changes that affect understanding.
 
