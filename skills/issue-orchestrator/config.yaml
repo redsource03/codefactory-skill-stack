@@ -26,6 +26,15 @@ orchestrator:
   # Report when no issues are found.
   empty_report: "No issues to pick up"
 
+  # Blocked-issue guard rail: never start an issue blocked by open work.
+  blocked_guard:
+    # Enforce the guard rail (check native "blocked by" deps + body-text fallback).
+    enabled: true
+    # Labels on a BLOCKER that mean "agent work is done": any native
+    # "blocked by" edge whose blocker carries one of these labels is removed
+    # (auto-unblock), so the dependent issue becomes eligible.
+    unblock_labels: ["ready-for-human"]
+
   # Branch management: every skill invocation receives these.
   branch:
     # The base branch all work is compared against. Never commit directly here.
