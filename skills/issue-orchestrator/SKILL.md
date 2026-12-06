@@ -38,7 +38,7 @@ It is designed to be invoked by a shell script that polls every N minutes. The s
 6. **Label immediately:** Once the issue is confirmed eligible (steps 3–5), add the `in-progress` label as the FIRST action — before branch setup, before reading the issue body or loop comment, and before running any skill. No other work happens on an unmarked issue, so a crash at any later step can never cause a double pickup. If adding the label fails (permissions, API error), abort this run without processing the issue and report the failure.
 7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. Never commit to `main`, `master`, `develop`, or `trunk`.
 8. Run the configured skill for that issue's label, passing the issue number and branch info as context.
-9. Based on the skill's outcome, apply the appropriate transition label (see `transitions` in config).
+9. Based on the skill's outcome, **replace** the stage label: apply the appropriate transition label (see `transitions` in config) and **remove the stage label that triggered the run** (`gh issue edit <number> --remove-label <stage-label>`). The issue must never carry both a consumed stage label and its successor. Also remove the `in-progress` label — the run is ending, so the pickup guard no longer applies.
 10. Report results and exit.
 
 ## Branch Guardrail
@@ -143,7 +143,7 @@ Before invoking a skill, the orchestrator sets up the context:
 Every skill uses this context to:
 - Create PRs: `gh pr create --base main --head feature/issue-42`
 - Comment on PRs: `gh pr comment <pr-number> --body "..."`
-- Manage labels: `gh issue edit 42 --add-label <next stage label from config>`
+- Manage labels: `gh issue edit 42 --add-label <next stage label from config> --remove-label <current stage label>`
 - Compare diffs: `git diff main...feature/issue-42`
 
 ## Loop Tracking
@@ -179,24 +179,25 @@ When the orchestrator finds an issue with a label that has `loop.max_iterations`
 4. **If comment exists** — read the `loop` value.
 5. **Run the skill** for the current label.
 6. **On skill outcome:**
-   - **Success** → apply the `success` transition label, update the comment with the new `stage` and reset `loop: 0`.
+   - **Success** → apply the `success` transition label, **remove the stage label that triggered the run** (the issue must not carry both the consumed stage label and its successor), update the comment with the new `stage` and reset `loop: 0`.
    - **Failure** → increment `loop` by 1, check if `loop >= max_iterations`:
-     - If **not exceeded** → apply the `failure` transition label, update the comment with the new `stage` and incremented `loop`.
-     - If **exceeded** → apply the escalation transition (the stage's `loop.on_max_reached` label, or `orchestrator.roles.escalation`), update the comment with the escalation label.
+     - If **not exceeded** → apply the `failure` transition label, **remove the stage label that triggered the run**, update the comment with the new `stage` and incremented `loop`.
+     - If **exceeded** → apply the escalation transition (the stage's `loop.on_max_reached` label, or `orchestrator.roles.escalation`), **remove the stage label that triggered the run**, update the comment with the escalation label.
 7. **Update the issue body** with the new comment using `gh issue edit <number> --body <new-body>`.
+8. **Remove the `in-progress` label** (the pickup guard must not survive the run; the new stage label — or terminal label — is the issue's state from here on).
 
 ### Example: A Looping Stage Flow
 
-With the default config, `ready-for-hunt-bugs` (max 3 iterations) illustrates the mechanics — any label with a `loop` entry behaves the same way:
+With the default config, `ready-for-hunt-bugs` (max 3 iterations) illustrates the mechanics — any label with a `loop` entry behaves the same way. At each step the consumed stage label is removed and the `in-progress` label is dropped, so the issue always carries exactly one stage label (or none, at a terminal state):
 
 ```
-Iteration 1: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → label=failed-hunt-bugs, loop=1
-Iteration 2: label=failed-hunt-bugs, loop=1 → /implement → label=ready-for-code-simplify, loop=0
-Iteration 3: label=ready-for-code-simplify → ... → label=ready-for-hunt-bugs, loop=0
-Iteration 4: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → label=failed-hunt-bugs, loop=1
-Iteration 5: label=failed-hunt-bugs, loop=1 → /implement → label=ready-for-code-simplify, loop=0
+Iteration 1: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
+Iteration 2: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add ready-for-code-simplify, loop=0
+Iteration 3: label=ready-for-code-simplify → ... → remove ready-for-code-simplify, add ready-for-hunt-bugs, loop=0
+Iteration 4: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
+Iteration 5: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add ready-for-code-simplify, loop=0
 ...
-Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >= 3 → label=for-human-review
+Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >= 3 → remove ready-for-hunt-bugs, add for-human-review
 ```
 
 ## Label Management
@@ -204,8 +205,9 @@ Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >=
 All labels are defined in `config.yaml`, except the two fixed contract labels `ready-for-human` and `in-progress`, whose names are stable and may be referenced directly:
 
 - **Stage (trigger) labels** — make an issue eligible for the orchestrator. These are exactly the keys of the config's `labels` section; any of them means "ready for orchestrator pickup," and the issue's label alone decides which stage runs.
-- **`in-progress` (fixed contract)** — added immediately upon confirming an issue as eligible, before any other action (see Invocation step 6); prevents re-pickup of the same issue. No stage runs on it. Named by `orchestrator.roles.in_progress` in config.
+- **`in-progress` (fixed contract)** — added immediately upon confirming an issue as eligible, before any other action (see Invocation step 6); prevents re-pickup of the same issue. No stage runs on it. Removed when the run ends (see the label replacement rule). Named by `orchestrator.roles.in_progress` in config.
 - **Transition labels** — the target labels named in each stage's `transitions` (and `global_transitions`) entries.
+- **Label replacement rule (fixed contract)** — transitions REPLACE, never accumulate. When a stage's run ends (success or failure), the orchestrator removes the stage label that triggered the run and the `in-progress` label, and adds only the transition target label. An issue must never carry a consumed stage label alongside its successor — a stale stage label makes an already-completed stage look eligible for pickup and can cause a stage to be re-run. Use `gh issue edit <number> --remove-label <label>` for each removal.
 - **`ready-for-human` (fixed contract)** — the ONLY label that means human review is pending; it ends the agent pipeline. The orchestrator never runs pipeline stages on an issue carrying it. Named by `orchestrator.roles.done` in config.
 - **Escalation label** (`orchestrator.roles.escalation`) — marks escalation when a looped stage exceeds `max_iterations` or a configured stage skill cannot be found.
 - **Unblock labels** (`orchestrator.blocked_guard.unblock_labels`) — a native blocker carrying one of these labels is treated as done: its "blocked by" edge is removed so the dependent issue becomes eligible (see `Blocked-Issue Guardrail`).
@@ -245,5 +247,6 @@ Issue #42: "Implement feature X"
 - If removing a native edge fails (permissions, blocker already unlinked): log the failure in the report and re-run the blocked check before deciding — do not silently treat the issue as unblocked.
 - If the issue body is corrupted (no loop comment): create one with `loop: 0`.
 - If `gh` is not available: report error and exit.
-- If a stage skill is not found: apply the escalation role label (`orchestrator.roles.escalation`).
+- If a stage skill is not found: apply the escalation role label (`orchestrator.roles.escalation`) and remove the stage label that triggered the run.
+- If a label removal fails during a transition (permissions, label already gone): retry once; if it still fails, log it in the report and remove the label on the next run before acting (a stale stage label must never be treated as fresh pickup — check the loop comment's `stage` field to disambiguate).
 - **Retry loops are generic:** any label with a `loop` entry in config behaves the same — on failure the configured `failure` transition applies and `loop` increments; the orchestrator picks the label up again (its `skill` may restart the pipeline). Once `loop >= max_iterations`, the stage's `loop.on_max_reached` label (or `orchestrator.roles.escalation`) is applied and no further retries happen.
