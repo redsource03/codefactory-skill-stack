@@ -26,6 +26,25 @@ orchestrator:
   # Report when no issues are found.
   empty_report: "No issues to pick up"
 
+  # Label roles. The skill hard-codes exactly two label names — the fixed
+  # contract labels ready-for-human and in-progress — because their wording is
+  # precise and unambiguous. Every OTHER label (all stage labels, escalation)
+  # is referenced here: to add a stage or rename one, edit this file only;
+  # the orchestrator skill does not change.
+  roles:
+    # Fixed contract (guard rail): added IMMEDIATELY once an issue is
+    # confirmed eligible — the first action of every run, before branch
+    # setup or any skill work. Issues carrying it are never re-picked.
+    # No stage runs on them.
+    in_progress: "in-progress"
+    # Fixed contract: the ONLY label that means "awaiting human review".
+    # Ends the agent pipeline; no stage runs on an issue carrying it.
+    # Blockers carrying it are auto-unblocked (see blocked_guard.unblock_labels).
+    done: "ready-for-human"
+    # Escalation target: applied when a looped stage exceeds max_iterations,
+    # or when a configured stage skill cannot be found. No further transitions.
+    escalation: "for-human-review"
+
   # Blocked-issue guard rail: never start an issue blocked by open work.
   blocked_guard:
     # Enforce the guard rail (check native "blocked by" deps + body-text fallback).
@@ -36,6 +55,9 @@ orchestrator:
     unblock_labels: ["ready-for-human"]
 
   # Branch management: every skill invocation receives these.
+  # An integration branch passed at invocation (--integration_branch=<name>,
+  # optionally with --base_branch=<name>) ALWAYS overrides the defaults below
+  # and is used verbatim, even if it exists or doesn't match the pattern.
   branch:
     # The base branch all work is compared against. Never commit directly here.
     base: "main"
@@ -107,7 +129,9 @@ labels:
       max_iterations: 3
       tracked: true
 
-  # Final state: ready for human to merge
+  # Final state: ready for human to merge.
+  # This is the ONLY label that means "awaiting human review"; no pipeline
+  # stage runs on an issue carrying it.
   ready-for-human:
     skill: done
     transitions: []

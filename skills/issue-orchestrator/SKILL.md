@@ -13,15 +13,30 @@ This skill selects one issue by its trigger label, runs a configured pipeline of
 
 It is designed to be invoked by a shell script that polls every N minutes. The skill itself has no polling knowledge — it selects one issue, processes it, and exits.
 
+## Labels Are the Source of Truth
+
+**The issue's label is the single source of truth for stage routing.** Read the issue's labels, compare them against the `labels` section of `config.yaml`, and that determines both which skill to run and which transition applies next.
+
+**No hard-coded label names except two fixed contract labels** — `ready-for-human` and `in-progress`. These two names are precise, unambiguous, and stable; the skill may reference them directly. Everything else the orchestrator acts on is referenced in `config.yaml`:
+
+- **Stage labels** — the keys of the `labels` section define the stages. Each entry's `skill`, `transitions`, and optional `loop` describe the stage. Adding a stage or renaming a label is a config-only change.
+- **`ready-for-human` (done, fixed contract)** — the ONLY label meaning "awaiting human review." It ends the agent pipeline; no stage ever runs on an issue carrying it, and a native blocker carrying it is auto-unblocked (see `Blocked-Issue Guardrail`). `orchestrator.roles.done` and `blocked_guard.unblock_labels` in config name this same label.
+- **`in-progress` (pickup guard, fixed contract)** — added immediately upon confirming an issue as eligible, as the first action of the run; issues carrying it are never re-picked and no stage runs on them. `orchestrator.roles.in_progress` in config names this same label.
+- **Escalation label** — `orchestrator.roles.escalation` (loop-limit / missing-skill target); config-driven like stage labels.
+- **Unblock labels** — `orchestrator.blocked_guard.unblock_labels` lists labels on a BLOCKER that mean "agent work is done" (see `Blocked-Issue Guardrail`).
+
+- **Do not infer stage state from side signals.** Existing branches, commits on those branches, or open PRs are NOT the source of truth. An issue's label alone decides what happens next — even if a branch already contains commits for that issue, or an open PR exists. Never halt or escalate based on "the work looks already done"; trust the label.
+- Transitions come only from the label's `transitions` entries in config (or `global_transitions`), never from ad-hoc reasoning about repo state.
+
 ## Invocation
 
 1. Read `config.yaml` from the skill's directory (`skills/issue-orchestrator/config.yaml` relative to the skill root).
 2. Query GitHub for issues matching any label in the `labels` section of config.
 3. Select one issue at random (stateless: no bias toward any issue).
-4. **Guard rail:** Skip the issue if it has the `in-progress` label. This prevents picking up issues that are already being processed (e.g., if the orchestrator crashed mid-run).
-5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries the `ready-for-human` label. Never add `in-progress` to a blocked issue; move to the next candidate.
-6. Add the `in-progress` label to the selected issue.
-7. **Branch setup:** Generate the integration branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. Never commit to `main`, `master`, `develop`, or `trunk`.
+4. **Guard rail:** Skip the issue if it carries the `in-progress` label. This prevents picking up issues that are already being processed (e.g., if the orchestrator crashed mid-run).
+5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries a label from `orchestrator.blocked_guard.unblock_labels` (by default `ready-for-human`). Never add `in-progress` to a blocked issue; move to the next candidate.
+6. **Label immediately:** Once the issue is confirmed eligible (steps 3–5), add the `in-progress` label as the FIRST action — before branch setup, before reading the issue body or loop comment, and before running any skill. No other work happens on an unmarked issue, so a crash at any later step can never cause a double pickup. If adding the label fails (permissions, API error), abort this run without processing the issue and report the failure.
+7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. Never commit to `main`, `master`, `develop`, or `trunk`.
 8. Run the configured skill for that issue's label, passing the issue number and branch info as context.
 9. Based on the skill's outcome, apply the appropriate transition label (see `transitions` in config).
 10. Report results and exit.
@@ -37,21 +52,21 @@ branch:
   forbidden: ["main", "master", "trunk", "develop"]
 ```
 
-- `base` — the target branch all work is compared against (default: `main`).
-- `integration` — the pattern for the feature branch. `<n>` is replaced with the issue number (e.g., `feature/issue-42`).
+- `base` — the target branch all work is compared against (default: `main`). Can be overridden at invocation via `--base_branch=<name>`.
+- `integration` — the pattern for the feature branch. `<n>` is replaced with the issue number (e.g., `feature/issue-42`). **Overridden at invocation via `--integration_branch=<name>`:** when a branch name is provided, always use it verbatim — check it out if it exists (create from `base` if it does not), and never reject it because it doesn't match the `feature/issue-<n>` pattern.
 - `forbidden` — branch names the orchestrator must refuse to commit to.
 
 ## Blocked-Issue Guardrail
 
-**Never start an issue that is blocked by an OPEN issue.** A trigger label alone does not make an issue eligible: an issue can carry `ready-for-agent` while still being blocked by open work (e.g., tracer-bullet tickets published by `to-tickets` declare native "blocked by" dependencies). First normalize stale edges, then check both signals in order; if either indicates blocked, skip the issue:
+**Never start an issue that is blocked by an OPEN issue.** A trigger label alone does not make an issue eligible: an issue can carry a pickup label while still being blocked by open work (e.g., tracer-bullet tickets published by `to-tickets` declare native "blocked by" dependencies). First normalize stale edges, then check both signals in order; if either indicates blocked, skip the issue:
 
-1. **Auto-unblock ready-for-human blockers.** `ready-for-human` means the blocker's agent pipeline finished and it awaits a human merge — the agent side is done, so it must not hold its dependents hostage. For each native "blocked by" edge on the candidate issue, check the blocker's labels; if the blocker carries `ready-for-human`, remove the edge:
+1. **Auto-unblock done blockers.** `orchestrator.blocked_guard.unblock_labels` lists labels on a blocker that mean "agent work is done" (by default, the `done` role label: its pipeline finished and it awaits a human merge — the agent side is done, so it must not hold its dependents hostage). For each native "blocked by" edge on the candidate issue, check the blocker's labels; if the blocker carries any unblock label, remove the edge:
 
    ```bash
    gh issue edit <n> --remove-blocked-by <blocker-number>
    ```
 
-   A blocker counts as `ready-for-human`-done regardless of whether its issue is still `OPEN` (open-with-label is the normal state at this stage). Removal is idempotent: if the edge is already gone, proceed.
+   A blocker carrying an unblock label counts as done regardless of whether its issue is still `OPEN` (open-with-label is the normal state at this stage). Removal is idempotent: if the edge is already gone, proceed.
 
 2. **Native GitHub dependencies (authoritative):**
 
@@ -67,7 +82,7 @@ branch:
    gh issue view <ref> --repo <owner>/<repo> --json state,labels
    ```
 
-   Skip if ANY referenced blocker is `OPEN` and not labeled `ready-for-human`. Skip the body check entirely if native dependencies returned any blockers (native wins; do not double-penalize). The body text is documentation, not the enforcement mechanism — only native edges are removed in step 1; leave the body untouched.
+   Skip if ANY referenced blocker is `OPEN` and carries none of the `orchestrator.blocked_guard.unblock_labels` labels. Skip the body check entirely if native dependencies returned any blockers (native wins; do not double-penalize). The body text is documentation, not the enforcement mechanism — only native edges are removed in step 1; leave the body untouched.
 
 A blocked issue is left untouched: no `in-progress` label, no branch, no comment. Move to the next candidate issue from the same query. If every eligible issue is blocked or in-progress, report `"No unblocked issues to pick up"` and exit.
 
@@ -106,14 +121,17 @@ labels:
   - `condition` — `success` or `failure`.
   - `when` (optional) — `loop_max_reached` means this transition only applies when the loop limit is exceeded.
 - **`loop`** (optional) — only present on labels that can loop back. Contains:
-  - `max_iterations` — max number of times this stage can be re-attempted.
+  - `max_iterations` — max number of times this stage can be re-attempted (falls back to `orchestrator.max_loop_iterations`).
   - `tracked` — whether loop depth is tracked via issue comment (always `true`).
+  - `on_max_reached` (optional) — the escalation label to apply when `loop >= max_iterations`; falls back to `orchestrator.roles.escalation`.
+
+The `labels` keys are the complete set of stage names the orchestrator knows. There is no built-in list of stages in the skill: a stage exists if and only if it has an entry here. Labels referenced only in `transitions`, `global_transitions`, or `orchestrator.roles` (e.g., terminal states with `transitions: []`) are configured without running a skill.
 
 ## Context Passed to Skills
 
 Before invoking a skill, the orchestrator sets up the context:
 
-1. **Generate the integration branch** from `branch.integration` (e.g., `feature/issue-42`).
+1. **Resolve the integration branch.** If one was provided at invocation, use it verbatim (checkout existing, or create from `branch.base`). Otherwise generate it from `branch.integration` (e.g., `feature/issue-42`).
 2. **Create the branch** from `branch.base` (e.g., `git checkout -b feature/issue-42 main`).
 3. **Pass to the skill** via environment variables or agent context:
    ```yaml
@@ -125,7 +143,7 @@ Before invoking a skill, the orchestrator sets up the context:
 Every skill uses this context to:
 - Create PRs: `gh pr create --base main --head feature/issue-42`
 - Comment on PRs: `gh pr comment <pr-number> --body "..."`
-- Manage labels: `gh issue edit 42 --add-label ready-for-code-simplify`
+- Manage labels: `gh issue edit 42 --add-label <next stage label from config>`
 - Compare diffs: `git diff main...feature/issue-42`
 
 ## Loop Tracking
@@ -134,9 +152,11 @@ Loop depth is tracked via a YAML block comment on the issue body. The orchestrat
 
 ### Comment Format
 
+Example (label and escalation values come from config; shown here with the default config):
+
 ```yaml
 ---
-stage: hunt-bugs
+stage: ready-for-hunt-bugs
 loop: 2
 started: 2026-11-24T10:30:00Z
 on_max_reached: for-human-review
@@ -144,10 +164,10 @@ on_max_reached: for-human-review
 ```
 
 Fields:
-- `stage` — the current label name (e.g., `hunt-bugs`).
+- `stage` — the current label name (a key from the config's `labels` section).
 - `loop` — current iteration count (starts at 0, increments on each re-attempt).
 - `started` — timestamp when the first attempt began.
-- `on_max_reached` — the label to apply when `loop >= max_iterations` (e.g., `for-human-review`).
+- `on_max_reached` — the escalation label to apply when `loop >= max_iterations` (from the stage's `loop.on_max_reached`, or `orchestrator.roles.escalation`).
 
 ### How the Orchestrator Interprets Loop Config
 
@@ -162,10 +182,12 @@ When the orchestrator finds an issue with a label that has `loop.max_iterations`
    - **Success** → apply the `success` transition label, update the comment with the new `stage` and reset `loop: 0`.
    - **Failure** → increment `loop` by 1, check if `loop >= max_iterations`:
      - If **not exceeded** → apply the `failure` transition label, update the comment with the new `stage` and incremented `loop`.
-     - If **exceeded** → apply the `on_max_reached` transition (e.g., `for-human-review`), update the comment with `on_max_reached` label.
+     - If **exceeded** → apply the escalation transition (the stage's `loop.on_max_reached` label, or `orchestrator.roles.escalation`), update the comment with the escalation label.
 7. **Update the issue body** with the new comment using `gh issue edit <number> --body <new-body>`.
 
-### Example: `ready-for-hunt-bugs` Flow
+### Example: A Looping Stage Flow
+
+With the default config, `ready-for-hunt-bugs` (max 3 iterations) illustrates the mechanics — any label with a `loop` entry behaves the same way:
 
 ```
 Iteration 1: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → label=failed-hunt-bugs, loop=1
@@ -179,13 +201,16 @@ Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >=
 
 ## Label Management
 
-- **Trigger labels** — make an issue eligible for the orchestrator (e.g., `ready-for-agent`, `failed-hunt-bugs`).
-- **In-progress label** — added when the orchestrator starts processing (e.g., `in-progress`).
-- **Transition labels** — map between stages (e.g., `ready-for-code-simplify`).
-- **Done label** — marks completion (e.g., `ready-for-human`).
-- **Human-review label** — marks escalation (e.g., `for-human-review`).
-- **Guard rail label** — `in-progress` prevents re-pickup of the same issue.
-- **Unblock signal** — a native blocker labeled `ready-for-human` is treated as done: its "blocked by" edge is removed so the dependent issue becomes eligible (see `Blocked-Issue Guardrail`).
+All labels are defined in `config.yaml`, except the two fixed contract labels `ready-for-human` and `in-progress`, whose names are stable and may be referenced directly:
+
+- **Stage (trigger) labels** — make an issue eligible for the orchestrator. These are exactly the keys of the config's `labels` section; any of them means "ready for orchestrator pickup," and the issue's label alone decides which stage runs.
+- **`in-progress` (fixed contract)** — added immediately upon confirming an issue as eligible, before any other action (see Invocation step 6); prevents re-pickup of the same issue. No stage runs on it. Named by `orchestrator.roles.in_progress` in config.
+- **Transition labels** — the target labels named in each stage's `transitions` (and `global_transitions`) entries.
+- **`ready-for-human` (fixed contract)** — the ONLY label that means human review is pending; it ends the agent pipeline. The orchestrator never runs pipeline stages on an issue carrying it. Named by `orchestrator.roles.done` in config.
+- **Escalation label** (`orchestrator.roles.escalation`) — marks escalation when a looped stage exceeds `max_iterations` or a configured stage skill cannot be found.
+- **Unblock labels** (`orchestrator.blocked_guard.unblock_labels`) — a native blocker carrying one of these labels is treated as done: its "blocked by" edge is removed so the dependent issue becomes eligible (see `Blocked-Issue Guardrail`).
+
+Renaming a stage, adding a new stage, or changing any config-defined label requires editing `config.yaml` only — never the skill.
 
 ## GitHub Operations
 
@@ -197,20 +222,20 @@ Uses `gh` CLI for all GitHub interactions:
 - `gh issue view <number> --json body` — read issue body for loop tracking
 - `gh issue edit <number> --body <body>` — update issue body
 - `gh issue view <number> --json blockedBy` — read native blocking dependencies (blocked-issue guard rail)
-- `gh issue edit <number> --remove-blocked-by <blocker>` — drop a native edge whose blocker is `ready-for-human` (auto-unblock)
+- `gh issue edit <number> --remove-blocked-by <blocker>` — drop a native edge whose blocker carries an `orchestrator.blocked_guard.unblock_labels` label (auto-unblock)
 
 ## Report Format
 
-On completion, report:
+On completion, report (values from config and the actual run):
 
 ```
 Issue #42: "Implement feature X"
-  Label: ready-for-agent
-  Skill: implement
-  Next label: ready-for-code-simplify
-  Loop depth: 1
+  Label: <current stage label>
+  Skill: <skill run>
+  Next label: <transition target>
+  Loop depth: <n>
   Result: SUCCESS
-  Branch: feature/issue-42
+  Branch: <integration branch>
 ```
 
 ## Error Handling
@@ -220,6 +245,5 @@ Issue #42: "Implement feature X"
 - If removing a native edge fails (permissions, blocker already unlinked): log the failure in the report and re-run the blocked check before deciding — do not silently treat the issue as unblocked.
 - If the issue body is corrupted (no loop comment): create one with `loop: 0`.
 - If `gh` is not available: report error and exit.
-- If a stage skill is not found: escalate to `for-human-review`.
-- **`failed-hunt-bugs` retry loop:** If `hunt-bugs` fails, the issue is labeled `failed-hunt-bugs`. The orchestrator picks this up and re-runs `/implement` (the full pipeline restarts). This repeats up to 3 times. If all 3 attempts fail, the issue is labeled `for-human-review`.
-- **`failed-spec-review` retry loop:** If `code-review` fails, the issue is labeled `failed-spec-review`. The orchestrator picks this up and re-runs `/implement` (the full pipeline restarts). This repeats up to 3 times. If all 3 attempts fail, the issue is labeled `for-human-review`.
+- If a stage skill is not found: apply the escalation role label (`orchestrator.roles.escalation`).
+- **Retry loops are generic:** any label with a `loop` entry in config behaves the same — on failure the configured `failure` transition applies and `loop` increments; the orchestrator picks the label up again (its `skill` may restart the pipeline). Once `loop >= max_iterations`, the stage's `loop.on_max_reached` label (or `orchestrator.roles.escalation`) is applied and no further retries happen.
