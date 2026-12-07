@@ -25,23 +25,31 @@ The orchestrator passes an `effort` value. Choose your approach accordingly:
 | **Medium (default)** | Thorough review — read changed files end-to-end, trace data flow, check edge cases, verify error handling, test coverage, and type safety. |
 | **High** | Deep audit — manual code walkthrough of every changed file, re-verify logic against the issue spec, check for race conditions, resource leaks, and subtle regressions. |
 
+## Tool Efficiency (required)
+
+Each shell call is a full model round-trip. Runs here have hit 100+ shell calls because the agent re-discovered context, inspected files one at a time, and re-ran verification. Follow these rules to keep runs fast:
+
+1. **One diff load, not per-file.** Get the entire change set in a single command:
+   ```bash
+   git diff <base_branch>...<branch>          # full patch
+   git diff <base_branch>...<branch> --stat   # file list (omit unless you need sizes)
+   ```
+   Never run `git diff` per file, and never re-run it after the first load — the diff is already in context.
+2. **Read whole files, never slices.** Use the `read` tool (up to 2000 lines/page) instead of `sed -n`, `head`, `tail`, or `cat file | grep`. Use `grep`/`glob` tools for searching — never shell out to `grep`, `rg`, `find`, or `ls`.
+3. **Never re-read unchanged files.** If you already have a file's content in context, reason from it.
+4. **Batch independent commands.** When several commands are genuinely needed (e.g., status + diff stat), put them in one shell invocation with `&&`.
+5. **Verify once.** Run the test suite and linter exactly once per run, after all analysis and edits are done. Do not re-run after every individual change.
+6. **No exploratory probing.** Do not run commands to "check" things already visible in the diff (e.g., printing stored shapes, simulating data). Analyze the diff text; only verify with a command when the result would change your conclusion.
+7. **One `gh` call per GitHub action.** Resolve the PR number once with `gh pr view --json number` (or derive it from the issue), then reuse it for every subsequent comment/label call.
+
 ## Process
 
-### 1. Discover Changed Files
+### 1. Discover and Load All Changes
 
-Use `gh` to get the diff between `base_branch` and `branch`:
-
-```bash
-# Get list of changed files
-gh pr diff <pr-number> --stat
-# or for the branch directly:
-git diff <base_branch>...<branch> --stat
-```
-
-Get the full diff of each changed file:
+Single batched command (see Tool Efficiency rule 1):
 
 ```bash
-git diff <base_branch>...<branch> -- <file>
+git diff <base_branch>...<branch>
 ```
 
 ### 2. Analyze by Effort Level
