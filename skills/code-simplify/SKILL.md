@@ -15,6 +15,20 @@ This skill is invoked by the issue-orchestrator after the `implement` stage comp
 - `branch` — the integration branch (e.g., `feature/issue-42`)
 - `base_branch` — the base branch (e.g., `main`)
 
+## Precedence: code-review rulings are binding
+
+The `code-review` skill has the final say on a branch. Before simplifying anything, check whether the branch has an open PR and whether that PR carries review comments:
+
+1. **Find the PR** for the current branch:
+   ```bash
+   gh pr list --head <branch> --json number --jq '.[0].number'
+   ```
+2. **Read the PR's comments** (`gh pr view <number> --json comments`) and look for `## Code Review Results` sections (and any follow-up rulings). Identify every structure, test, or pattern those findings asked for — e.g., "extract an accessor to hide the message chain", "replace this test with X", "delete that file".
+3. **Never override a ruling.** Do not inline, delete, rename, or otherwise undo anything a code-review finding introduced or required. If a simplification you are considering would revert or contradict a review ruling, skip it — leave the code as reviewed. This applies even when the ruling looks like over-engineering to a simplifier's eye (e.g., a single-use accessor extracted to answer a Message Chains finding): the review's rationale (upgrade brittleness, spec compliance, diagnosability) is the governing standard, not local simplicity.
+4. **If a review ruling genuinely conflicts with simplification goals**, do not resolve it yourself. Commit only the non-conflicting simplifications and note the conflict in the commit message for the next stage (or human reviewer) to settle.
+
+Simplify everything else freely — the binding rule is about *review findings*, not about the whole branch.
+
 ## Process
 
 1. **Discover Changed Files** — First, discover which files differ between `base_branch` and `branch`:

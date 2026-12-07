@@ -77,6 +77,8 @@ If the spec is missing, skip the Spec sub-agent and note this in the final repor
 
 Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
 
+**Your findings are binding rulings.** Later pipeline stages (implement, code-simplify) must address them and must not revert or override them. Write each finding so the required end-state is unambiguous — name the structure the code must end up in (e.g., "extract an accessor", "delete this file", "assert document identity"), not just the smell. When a later run of code-simplify or implement re-simplifies code that your findings shaped, the review comments on the PR are the record it must defer to.
+
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
 ### 6. Handle failure: comment on the PR
