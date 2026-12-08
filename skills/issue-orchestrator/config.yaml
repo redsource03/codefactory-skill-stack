@@ -1,5 +1,10 @@
 # Issue Orchestrator Configuration
 #
+# THIS FILE IS THE SINGLE SOURCE OF TRUTH FOR ROUTING. The labels below,
+# their skills, and their transitions define the pipeline exactly as written
+# here — the orchestrator skill's document contains only illustrative examples
+# that never override this file. Change routing by editing this file only.
+#
 # Each label is a first-class entry. When the orchestrator finds an issue
 # with a label in this map, it runs the configured skill and then transitions
 # to one of the defined next labels based on the outcome.
@@ -14,6 +19,9 @@
 #   - ready-for-spec-review: max 3 iterations (code-review is non-deterministic)
 #   - failed-hunt-bugs: restart from /implement (max 3 failures)
 #   - failed-spec-review: restart from /implement (max 3 failures)
+#
+# NOTE: the comments above describe intent only. The transitions actually
+# applied are the `transitions:` entries under each label below — nothing else.
 
 orchestrator:
   # How to select an issue when multiple match.

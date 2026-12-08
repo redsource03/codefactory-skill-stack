@@ -176,7 +176,7 @@ Fields:
 
 **Loop semantics (no inference needed):**
 - `loop` counts failures of the CURRENT stage label. It is reset to `0` on every successful transition and on every stage-label replacement; it is never carried across stage changes.
-- The successor label and successor `stage` value are ALWAYS the `label` of the transition entry whose `condition` fired — look it up in config, never guess or infer from pipeline history.
+- The successor label and successor `stage` value are ALWAYS the `label` of the transition entry whose `condition` fired — look it up in config, never guess or infer from pipeline history. `config.yaml` is the single source of truth for routing: the worked examples elsewhere in this document are illustrative only and never define a transition target. Before applying any transition, verify with `gh issue view <number> --json labels` that the label you are about to add is the one named in the fired transition's config entry.
 - The comment belongs to exactly one issue. Read and update only the selected issue's body; if the comment's `stage` disagrees with the issue's current stage label, the comment is stale — rewrite it to match the label (see `Crash & Stale-State Recovery`).
 
 ### How the Orchestrator Interprets Loop Config
@@ -198,14 +198,15 @@ When the orchestrator finds an issue with a label that has `loop.max_iterations`
 
 ### Example: A Looping Stage Flow
 
+**This example is illustrative only — it does NOT define routing.** The transition targets below are whatever `config.yaml` said when the example was written, and the config changes over time. Every transition MUST be looked up in `config.yaml` at run time (see `Crash & Stale-State Recovery` rule 4: successors are never inferred, and a label in this document is never a transition target unless config says so).
+
 With the default config, `ready-for-hunt-bugs` (max 3 iterations) illustrates the mechanics — any label with a `loop` entry behaves the same way. At each step the consumed stage label is removed and the `in-progress` label is dropped, so the issue always carries exactly one stage label (or none, at a terminal state):
 
 ```
 Iteration 1: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
-Iteration 2: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add ready-for-code-simplify, loop=0
-Iteration 3: label=ready-for-code-simplify → ... → remove ready-for-code-simplify, add ready-for-hunt-bugs, loop=0
+Iteration 2: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add <the target of failed-hunt-bugs' success transition in config>, loop=0
+Iteration 3: label=<successor of that transition> → ... → loop=0
 Iteration 4: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
-Iteration 5: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add ready-for-code-simplify, loop=0
 ...
 Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >= 3 → remove ready-for-hunt-bugs, add failed-hunt-bugs; on_max_reached fires → remove failed-hunt-bugs, add for-human-review (terminal; no further retries)
 ```
@@ -231,7 +232,7 @@ A run may end early (crash, permission error, skill failure), leaving the tracke
 1. **Orphaned `in-progress` (a crash left the claim).** `in-progress` surviving a completed run is ambiguous: the run may have died before its transition. Re-read the issue's labels and loop comment. If the issue still carries its original stage label, the transition never applied: simply remove `in-progress` and leave the issue at its stage label for the next run. Do NOT transition based on work the dead session may have done — if that work exists, it gets re-done by the next proper run of the stage.
 2. **Misrouted work.** If work addressed a different issue than the one carrying `in-progress` (e.g., findings from issue A were fixed while issue B was claimed), do NOT credit the work to either issue by inference. Release the claim on the mis-claimed issue (rule 1). The issue whose findings were actually fixed will re-enter its stage on a future run and the stage will either pass or re-apply the fixes — the label pipeline, not session memory, decides.
 3. **Stale stage label + stale loop comment disagree.** The label is the source of truth (see `Labels Are the Source of Truth`). Act on the label; rewrite the loop comment's `stage` to match it, preserving `loop` only if the comment's stage matches the label (otherwise reset `loop: 0` and `started: <now>`).
-4. **Successor labels are never inferred.** The successor of any stage is the `label` in that stage's `transitions` entry for the fired condition — read it from config every time. If the config has no matching transition entry, that is a config error: log it, release the claim (rule 1), and stop. Never derive a successor from pipeline order, past sessions' plans, or checkpoint summaries.
+4. **Successor labels are never inferred.** The successor of any stage is the `label` in that stage's `transitions` entry for the fired condition — read it from config every time. `config.yaml` is the single source of truth for routing; no example, comment, or worked flow elsewhere overrides it. If the config has no matching transition entry, that is a config error: log it, release the claim (rule 1), and stop. Never derive a successor from pipeline order, past sessions' plans, or checkpoint summaries.
 5. **End-of-run reconciliation (mandatory).** Before reporting, re-read the issue: `gh issue view <number> --json labels,body`. The issue must carry exactly one state label — the transition target (or terminal label) — never the consumed stage label, and never `in-progress`. If anything differs, fix it now; the report must describe the state you verified, not the state you intended.
 
 ## GitHub Operations
