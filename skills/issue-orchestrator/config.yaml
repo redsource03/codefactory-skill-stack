@@ -18,14 +18,13 @@
 # Loops (retry budgets live ONLY on the failed-* fallback stages):
 #   - failed-hunt-bugs: implement retries up to 3 times, then escalate
 #   - failed-spec-review: implement retries up to 3 times, then escalate
-#   - failed-no-comments: implement retries up to 3 times, then escalate
 #
 # Ping-pong guard: a check stage may set count_stale_stage_failure: true so
 # its failures count against its fallback's budget and survive the bounce
-# (ready-for-hunt-bugs, ready-for-spec-review, and ready-for-no-comments do;
-# see the Loop Tracking section of SKILL.md). Without it, implement's
-# repeated success back into the check stage would reset the counter on every
-# stage change and the budget would never bite.
+# (ready-for-hunt-bugs and ready-for-spec-review do; see the Loop Tracking
+# section of SKILL.md). Without it, implement's repeated success back into
+# the check stage would reset the counter on every stage change and the
+# budget would never bite.
 #
 # NOTE: the comments above describe intent only. The transitions actually
 # applied are the `transitions:` entries under each label below — nothing else.
@@ -142,33 +141,13 @@ labels:
   # After resiliency passes: strip comments and suppressions so the code
   # explains itself (comments go stale; code does not). The skill runs the
   # unit tests after removing and fixes any breakage before creating the PR.
-  # Failure here means the removal broke tests or left the code worse off;
-  # the fallback restarts from implement with the same ping-pong budget as
-  # the other check stages.
+  # Like hardening, this stage does not loop: a failure here is reported for
+  # a human rather than bounced back through implement.
   ready-for-no-comments:
     skill: no-comments
-    count_stale_stage_failure: true
     transitions:
       - label: ready-for-human
         condition: success
-      - label: failed-no-comments
-        condition: failure
-
-  # Fallback: comment removal failed, restart from implement (max 3 times).
-  # on_max_reached is the ONLY path to for-human-review: it applies when the
-  # loop reaches max_iterations. There is no plain failure transition — an
-  # implement failure here just increments the loop and the stage retries.
-  # This budget also receives ready-for-no-comments's counted failures
-  # (count_stale_stage_failure) — see that label's comment.
-  failed-no-comments:
-    skill: implement
-    transitions:
-      - label: ready-for-no-comments
-        condition: success
-    loop:
-      max_iterations: 3
-      tracked: true
-      on_max_reached: for-human-review
 
   # After resiliency: ready for code review
   # The retry budget lives on failed-spec-review (the fallback stage), not here.
