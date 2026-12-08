@@ -107,7 +107,7 @@ labels:
   ready-for-hunt-bugs:
     skill: hunt-bugs
     transitions:
-      - label: ready-for-hardening
+      - label: ready-for-spec-review
         condition: success
       - label: failed-hunt-bugs
         condition: failure
