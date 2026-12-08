@@ -163,7 +163,7 @@ labels:
   failed-spec-review:
     skill: implement
     transitions:
-      - label: ready-for-hunt-bugs
+      - label: ready-for-spec-review
         condition: success
     loop:
       max_iterations: 3
