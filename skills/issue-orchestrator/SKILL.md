@@ -170,12 +170,18 @@ on_max_reached: for-human-review
 
 Fields:
 - `stage` — the current label name (a key from the config's `labels` section).
-- `loop` — current iteration count (starts at 0, increments on each re-attempt).
+- `loop` — consecutive failure count for this stage (starts at 0, increments on each failure of the SAME label; never carried into another stage).
 - `started` — timestamp when the first attempt began.
 - `on_max_reached` — the escalation label to apply when `loop >= max_iterations` (from the stage's `loop.on_max_reached`, or `orchestrator.roles.escalation`).
 
 **Loop semantics (no inference needed):**
-- `loop` counts failures of the CURRENT stage label. It is reset to `0` on every successful transition and on every stage-label replacement; it is never carried across stage changes.
+- `loop` counts **consecutive failures of the CURRENT stage label** — the one carrying a `loop` entry in config. Stages without a `loop` entry never track a counter.
+- **Failure of a loop-tracked stage:** increment `loop` by 1 and compare against that stage's `max_iterations`:
+  - If the stage's config has a `failure` transition, apply it; the successor stage starts fresh (`loop: 0`).
+  - If it has NO `failure` transition (typical for the `failed-*` fallback stages), the issue **keeps its current label** — the next run retries the same stage with the incremented count. This is the retry mechanism: no label churn, no reset.
+- **Success** of any stage: apply the `success` transition; the successor stage's comment starts at `loop: 0`. The counter is never carried into a different stage.
+- When `loop >= max_iterations`, the stage's `loop.on_max_reached` (or `orchestrator.roles.escalation`) applies and the stage stops retrying.
+- **The counter is keyed to the stage, never to the run:** it resets only when the stage changes via a configured transition or succeeds. Re-running the same label (a retry) never resets it.
 - The successor label and successor `stage` value are ALWAYS the `label` of the transition entry whose `condition` fired — look it up in config, never guess or infer from pipeline history. `config.yaml` is the single source of truth for routing: the worked examples elsewhere in this document are illustrative only and never define a transition target. Before applying any transition, verify with `gh issue view <number> --json labels` that the label you are about to add is the one named in the fired transition's config entry.
 - The comment belongs to exactly one issue. Read and update only the selected issue's body; if the comment's `stage` disagrees with the issue's current stage label, the comment is stale — rewrite it to match the label (see `Crash & Stale-State Recovery`).
 
@@ -189,9 +195,10 @@ When the orchestrator finds an issue with a label that has `loop.max_iterations`
 4. **If comment exists** — read the `loop` value.
 5. **Run the skill** for the current label.
 6. **On skill outcome:**
-   - **Success** → apply the `success` transition label, **remove the stage label that triggered the run** (the issue must not carry both the consumed stage label and its successor), update the comment with the new `stage` and reset `loop: 0`.
-   - **Failure** → increment `loop` by 1, check if `loop >= max_iterations`:
-     - If **not exceeded** → apply the `failure` transition label, **remove the stage label that triggered the run**, update the comment with the new `stage` and incremented `loop`.
+   - **Success** → apply the `success` transition label, **remove the stage label that triggered the run** (the issue must not carry both the consumed stage label and its successor), update the comment with the new `stage` and `loop: 0` (the successor stage starts fresh — the counter never crosses stages).
+   - **Failure** → increment `loop` by 1, check if `loop >= max_iterations` (use the CURRENT label's `loop.max_iterations`):
+     - If the stage's config has a `failure` transition and the limit is **not exceeded** → apply the `failure` transition label, **remove the stage label that triggered the run**, update the comment with the new `stage` and `loop: 0` (fresh stage, fresh counter).
+     - If the stage has **no `failure` transition** and the limit is not exceeded → **keep the current label** (remove only `in-progress`), update the comment with the incremented `loop`; the next run retries this same stage.
      - If **exceeded** → apply the escalation transition (the stage's `loop.on_max_reached` label, or `orchestrator.roles.escalation`), **remove the stage label that triggered the run**, update the comment with the escalation label.
 7. **Update the issue body** with the new comment using `gh issue edit <number> --body <new-body>`.
 8. **Remove the `in-progress` label** (the pickup guard must not survive the run; the new stage label — or terminal label — is the issue's state from here on).
@@ -200,15 +207,19 @@ When the orchestrator finds an issue with a label that has `loop.max_iterations`
 
 **This example is illustrative only — it does NOT define routing.** The transition targets below are whatever `config.yaml` said when the example was written, and the config changes over time. Every transition MUST be looked up in `config.yaml` at run time (see `Crash & Stale-State Recovery` rule 4: successors are never inferred, and a label in this document is never a transition target unless config says so).
 
-With the default config, `ready-for-hunt-bugs` (max 3 iterations) illustrates the mechanics — any label with a `loop` entry behaves the same way. At each step the consumed stage label is removed and the `in-progress` label is dropped, so the issue always carries exactly one stage label (or none, at a terminal state):
+Loop tracking lives on the `failed-*` fallback stages only (the stages that carry a `loop` entry with `on_max_reached`). A `failed-spec-review` run has no `failure` transition, so retries keep the same label and increment `loop`:
 
 ```
-Iteration 1: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
-Iteration 2: label=failed-hunt-bugs, loop=1 → /implement → remove failed-hunt-bugs, add <the target of failed-hunt-bugs' success transition in config>, loop=0
-Iteration 3: label=<successor of that transition> → ... → loop=0
-Iteration 4: label=ready-for-hunt-bugs, loop=0 → hunt-bugs fails → remove ready-for-hunt-bugs, add failed-hunt-bugs, loop=1
-...
-Iteration N: label=ready-for-hunt-bugs, loop=2 → hunt-bugs fails → loop=3 >= 3 → remove ready-for-hunt-bugs, add failed-hunt-bugs; on_max_reached fires → remove failed-hunt-bugs, add for-human-review (terminal; no further retries)
+Iteration 1: label=ready-for-spec-review, loop=0 → code-review fails → remove ready-for-spec-review, add failed-spec-review (stage has no counter yet)
+Iteration 2: label=failed-spec-review, loop=0 → /implement fails → no failure transition → KEEP failed-spec-review, loop=1
+Iteration 3: label=failed-spec-review, loop=1 → /implement fails → KEEP failed-spec-review, loop=2
+Iteration 4: label=failed-spec-review, loop=2 → /implement fails → KEEP failed-spec-review, loop=3 → 3 >= max_iterations → on_max_reached fires → remove failed-spec-review, add for-human-review (terminal; no further retries)
+```
+
+Compare with a success that exits the retry loop — the counter resets because the stage changes:
+
+```
+label=failed-spec-review, loop=2 → /implement succeeds → remove failed-spec-review, add <successor of its success transition in config>, loop=0, started=<now>
 ```
 
 ## Label Management

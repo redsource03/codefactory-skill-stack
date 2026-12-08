@@ -11,14 +11,12 @@
 #
 # Single pipeline:
 #   ready-for-agent → implement → ready-for-code-simplify → code-simplify
-#     → ready-for-hunt-bugs → hunt-bugs → ready-for-hardening → resiliency
-#     → ready-for-spec-review → code-review → ready-for-human
+#     → ready-for-hunt-bugs → hunt-bugs → ready-for-spec-review → code-review
+#     → ready-for-hardening → resiliency → ready-for-human
 #
-# Loops:
-#   - ready-for-hunt-bugs: max 3 iterations (hunt-bugs is non-deterministic)
-#   - ready-for-spec-review: max 3 iterations (code-review is non-deterministic)
-#   - failed-hunt-bugs: restart from /implement (max 3 failures)
-#   - failed-spec-review: restart from /implement (max 3 failures)
+# Loops (retry budgets live ONLY on the failed-* fallback stages):
+#   - failed-hunt-bugs: implement retries up to 3 times, then escalate
+#   - failed-spec-review: implement retries up to 3 times, then escalate
 #
 # NOTE: the comments above describe intent only. The transitions actually
 # applied are the `transitions:` entries under each label below — nothing else.
@@ -110,8 +108,7 @@ labels:
         condition: success
 
   # After code-simplify: ready for bug hunt
-  # This is the ONLY stage that can loop back to failed-hunt-bugs.
-  # hunt-bugs is non-deterministic (searching for bugs).
+  # The retry budget lives on failed-hunt-bugs (the fallback stage), not here.
   ready-for-hunt-bugs:
     skill: hunt-bugs
     transitions:
@@ -119,9 +116,6 @@ labels:
         condition: success
       - label: failed-hunt-bugs
         condition: failure
-    loop:
-      max_iterations: 3
-      tracked: true
 
   # After hunt-bugs: ready for hardening/resiliency
   ready-for-hardening:
@@ -131,8 +125,7 @@ labels:
         condition: success
 
   # After resiliency: ready for code review
-  # This is the ONLY stage that can loop back to failed-spec-review.
-  # code-review is non-deterministic (review quality varies).
+  # The retry budget lives on failed-spec-review (the fallback stage), not here.
   ready-for-spec-review:
     skill: code-review
     transitions:
@@ -140,9 +133,6 @@ labels:
         condition: success
       - label: failed-spec-review
         condition: failure
-    loop:
-      max_iterations: 3
-      tracked: true
 
   # Final state: ready for human to merge.
   # This is the ONLY label that means "awaiting human review"; no pipeline

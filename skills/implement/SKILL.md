@@ -8,7 +8,9 @@ Implement the work described by the user in the spec or tickets.
 
 If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
-**Check for existing PR comments:** Before starting, check if an open PR already exists for this ticket. If it does, read the latest comment on the PR to understand what changes are needed. Use that comment as the working spec — the agent should implement exactly what the latest comment requests, not just the original ticket.
+**Check for existing PR comments:** Before starting, check if an open PR already exists for this ticket. If it does, read ALL comments on the PR (`gh pr view <number> --json comments`) and act on **only the most recent one** — the last entry in the `comments` array (ordered by creation time; verify with the `createdAt` field if ambiguous). That latest comment is the working spec: implement exactly what it requests, not the original ticket, and not any earlier comment.
+
+**Do not fix or address earlier comments.** Older comments on the same PR are stale context — they describe work that was already done or superseded by later feedback. If an earlier comment asks for something the latest comment does not repeat, ignore it; the latest comment wins. Never re-implement, re-fix, or re-review anything based on a comment that is not the most recent one.
 
 If a PR exists but has no comments, proceed with the original ticket.
 
