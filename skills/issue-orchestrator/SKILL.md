@@ -36,7 +36,7 @@ It is designed to be invoked by a shell script that polls every N minutes. The s
 4. **Guard rail:** Skip the issue if it carries the `in-progress` label. This prevents picking up issues that are already being processed (e.g., if the orchestrator crashed mid-run).
 5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries a label from `orchestrator.blocked_guard.unblock_labels` (by default `ready-for-human`). Never add `in-progress` to a blocked issue; move to the next candidate.
 6. **Label immediately:** Once the issue is confirmed eligible (steps 3–5), add the `in-progress` label as the FIRST action — before branch setup, before reading the issue body or loop comment, and before running any skill. No other work happens on an unmarked issue, so a crash at any later step can never cause a double pickup. If adding the label fails (permissions, API error), abort this run without processing the issue and report the failure. **This label pins the run:** from this moment until step 10's reconciliation, the selected issue number is the single run identity. Every subsequent decision — which skill runs, which loop comment is read and updated, which label is replaced, what the report says — is about that one number. Never switch the working issue mid-run; if evidence contradicts the selected issue (wrong labels, mismatched loop comment, work belonging to another issue), stop and apply `Crash & Stale-State Recovery`.
-7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. Never commit to `main`, `master`, `develop`, or `trunk`.
+7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. **Substitution is mandatory:** `<n>` is a placeholder — replace it with the actual issue number before any git command or skill handoff (issue 42 → `feature/issue-42`). The literal string `feature/issue-<n>` (or anything containing `<` or `>`) must never reach a git command, a label, a comment, or a skill. Never commit to `main`, `master`, `develop`, or `trunk`.
 8. Run the configured skill for that issue's label — exactly the skill named in that label's config entry, for no other label — passing the issue number and branch info as context. Never run a skill mapped to a different label, and never let work from a previous session or another issue (e.g., findings quoted in context) substitute for the selected issue's stage.
 9. Based on the skill's outcome, **replace** the stage label: apply the appropriate transition label (see `transitions` in config) and **remove the stage label that triggered the run** (`gh issue edit <number> --remove-label <stage-label>`). The issue must never carry both a consumed stage label and its successor. Also remove the `in-progress` label — the run is ending, so the pickup guard no longer applies.
 10. **Reconcile, then report:** before writing the report, verify the issue's final state matches the run's intended transition (re-read labels and the loop comment; see `Crash & Stale-State Recovery` if they don't). Fix any mismatch, then report results and exit.
@@ -53,7 +53,7 @@ branch:
 ```
 
 - `base` — the target branch all work is compared against (default: `main`). Can be overridden at invocation via `--base_branch=<name>`.
-- `integration` — the pattern for the feature branch. `<n>` is replaced with the issue number (e.g., `feature/issue-42`). **Overridden at invocation via `--integration_branch=<name>`:** when a branch name is provided, always use it verbatim — check it out if it exists (create from `base` if it does not), and never reject it because it doesn't match the `feature/issue-<n>` pattern.
+- `branch` — the integration branch name. The config value is a *pattern* (`feature/issue-<n>`); `<n>` must be replaced with the issue number before the name is resolved or passed to a skill — a skill always receives the concrete name (`feature/issue-42`), never the literal pattern. **Overridden at invocation via `--integration_branch=<name>`:** when a branch name is provided, always use it verbatim — check it out if it exists (create from `base` if it does not), and never reject it because it doesn't match the `feature/issue-<n>` pattern.
 - `forbidden` — branch names the orchestrator must refuse to commit to.
 
 ## Blocked-Issue Guardrail
@@ -90,6 +90,8 @@ Every skill invocation receives:
 - `issue` — the issue number (e.g., `42`)
 - `branch` — the integration branch name (e.g., `feature/issue-42`)
 - `base_branch` — the base branch (e.g., `main`)
+
+**The `branch` value handed to a skill must be the resolved, concrete branch name — the exact string checked out in git.** The orchestrator's config describes `feature/issue-<n>` as a *pattern*; `<n>` is substituted with the issue number (`feature/issue-42`), and it is the substituted result that gets passed. Handing a skill the pattern itself is a bug: verify before invoking that `branch` contains no `<` or `>` characters and that `git branch --show-current` (or `git rev-parse --verify`) confirms the same name exists locally. If the branch doesn't exist under that exact name, create it from `branch.base` first — never pass an unexpanded pattern.
 
 Skills use this to:
 - Create PRs against `base_branch`
@@ -133,14 +135,15 @@ The `labels` keys are the complete set of stage names the orchestrator knows. Th
 
 Before invoking a skill, the orchestrator sets up the context:
 
-1. **Resolve the integration branch.** If one was provided at invocation, use it verbatim (checkout existing, or create from `branch.base`). Otherwise generate it from `branch.integration` (e.g., `feature/issue-42`).
+1. **Resolve the integration branch.** If one was provided at invocation, use it verbatim (checkout existing, or create from `branch.base`). Otherwise substitute `<n>` in `branch.integration` with the issue number to generate it (e.g., `feature/issue-42`, not the literal pattern). This is the only place the branch name is formed; every later step reuses this exact resolved string.
 2. **Create the branch** from `branch.base` (e.g., `git checkout -b feature/issue-42 main`).
-3. **Pass to the skill** via environment variables or agent context:
+3. **Pass to the skill** via environment variables or agent context — the resolved values only:
    ```yaml
    issue: 42
    branch: feature/issue-42
    base_branch: main
    ```
+   Never pass the raw `feature/issue-<n>` pattern, and never wrap these in quotes or backticks inside commands that a skill will parse — the skill receives and uses the string as-is.
 
 Every skill uses this context to:
 - Create PRs: `gh pr create --base main --head feature/issue-42`

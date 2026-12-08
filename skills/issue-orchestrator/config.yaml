@@ -63,7 +63,10 @@ orchestrator:
   branch:
     # The base branch all work is compared against. Never commit directly here.
     base: "main"
-    # Pattern for the integration branch. <n> is replaced with the issue number.
+    # Pattern for the integration branch. <n> is a placeholder and MUST be
+    # substituted with the issue number before the name is used (e.g., issue 42
+    # → feature/issue-42). Skills always receive the resolved name, never this
+    # literal pattern.
     integration: "feature/issue-<n>"
     # Never allow committing to these branch names.
     forbidden: ["main", "master", "trunk", "develop"]
@@ -73,7 +76,9 @@ orchestrator:
     # The issue number (e.g., 42). Every skill uses this for PR creation,
     # commenting, label management, etc.
     issue: null
-    # The generated integration branch name (e.g., "feature/issue-42").
+    # The resolved integration branch name passed to skills — the concrete
+    # branch actually checked out, with <n> substituted (e.g., "feature/issue-42").
+    # Never the raw pattern from branch.integration.
     branch: null
     # The base branch for comparison (e.g., "main").
     base_branch: null
