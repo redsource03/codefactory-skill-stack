@@ -234,12 +234,12 @@ label=failed-spec-review, loop=2 → /implement succeeds → remove failed-spec-
 
 A counter that resets on every stage change can be defeated by ping-pong: a check stage fails into its `failed-*` fallback, the fallback's skill succeeds, and the issue bounces back to the check stage with `loop: 0`. The same underlying failure then repeats forever without the budget ever climbing — `max_iterations` is never approached and `on_max_reached` never fires.
 
-The fix is config-driven. The check stage carries `count_stale_stage_failure: true` (see `ready-for-spec-review` in `config.yaml`). Two rules make the budget bite:
+The fix is config-driven. The check stage carries `count_stale_stage_failure: true` (see `ready-for-hunt-bugs` and `ready-for-spec-review` in `config.yaml` — both check stages in the default pipeline are flagged). Two rules make the budget bite:
 
 1. **Counted failure.** When a flagged stage FAILS, increment the comment's `loop` by 1 and compare against the `loop.max_iterations` of the target of that stage's `failure` transition (the fallback that carries the budget). If the limit is exceeded → apply the escalation (`on_max_reached` from the comment, or `orchestrator.roles.escalation`) instead of the failure transition. Otherwise → apply the failure transition as usual, writing the comment with the new `stage`, the INCREMENTED `loop` (not reset), and the unchanged `started`.
-2. **The count survives the bounce.** When the fallback's `success` transition targets the flagged stage (the cycle mid-bounce — `failed-spec-review`'s success target is `ready-for-spec-review`), the comment's `loop` is PRESERVED, not reset. The counter clears only when the flagged stage succeeds for real (its `success` transition leaves the cycle — review passes) or escalation fires.
+2. **The count survives the bounce.** When the fallback's `success` transition targets the flagged stage (the cycle mid-bounce — `failed-hunt-bugs` and `failed-spec-review` both succeed back into their check stage), the comment's `loop` is PRESERVED, not reset. The counter clears only when the flagged stage succeeds for real (its `success` transition leaves the cycle — the check passes) or escalation fires.
 
-With the default config (`ready-for-spec-review` flagged, `failed-spec-review` budget `max_iterations: 3`), issue #23's timeline escalates on the third review failure instead of looping forever:
+With the default config (`ready-for-spec-review` flagged, `failed-spec-review` budget `max_iterations: 3`; the same pairing exists for `ready-for-hunt-bugs` / `failed-hunt-bugs`), issue #23's timeline escalates on the third review failure instead of looping forever:
 
 ```
 03:25  ready-for-spec-review, loop=0 → code-review FAILS → counted: loop 0→1 (< 3) → add failed-spec-review, comment {stage: failed-spec-review, loop: 1}
