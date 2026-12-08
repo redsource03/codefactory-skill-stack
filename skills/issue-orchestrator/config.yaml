@@ -12,7 +12,8 @@
 # Single pipeline:
 #   ready-for-agent → implement → ready-for-code-simplify → code-simplify
 #     → ready-for-hunt-bugs → hunt-bugs → ready-for-spec-review → code-review
-#     → ready-for-hardening → resiliency → ready-for-human
+#     → ready-for-hardening → resiliency → ready-for-no-comments → no-comments
+#     → ready-for-human
 #
 # Loops (retry budgets live ONLY on the failed-* fallback stages):
 #   - failed-hunt-bugs: implement retries up to 3 times, then escalate
@@ -133,6 +134,17 @@ labels:
   # After hunt-bugs: ready for hardening/resiliency
   ready-for-hardening:
     skill: resiliency
+    transitions:
+      - label: ready-for-no-comments
+        condition: success
+
+  # After resiliency passes: strip comments and suppressions so the code
+  # explains itself (comments go stale; code does not). The skill runs the
+  # unit tests after removing and fixes any breakage before creating the PR.
+  # Like hardening, this stage does not loop: a failure here is reported for
+  # a human rather than bounced back through implement.
+  ready-for-no-comments:
+    skill: no-comments
     transitions:
       - label: ready-for-human
         condition: success

@@ -4,10 +4,6 @@ description: "Hunt comments and suppressions in the current diff, audit them aga
 disable-model-invocation: false
 ---
 
-# No comments
-
-Do this work yourself. Never spawn a subagent for it — the hunt, the audit, and the fixes all happen in this session with fresh eyes.
-
 **Why we remove comments:** comments go stale; code does not. A stale comment is worse than no comment — the next reader trusts it and inherits the confusion it hides. Removal is aggressive because doubt is resolved by deletion: everything inside the scope is meat unless a keep-list clause proves otherwise.
 
 ## Scope
@@ -46,10 +42,16 @@ Rejections to watch for in your own pass: flags that treat kept intentional code
 - Root-cause fixes: implement the smallest fix that makes the comment unnecessary. Remove every named workaround. If the root cause is outside the scope, land the smallest in-scope fix and report the rest open. Never bolt on a symptom guard.
 - `MUST KILL` symbols: prefer the reshape (rename, extract, type, rearchitecture) over rewording. When a reshape needs a design decision, sketch it briefly and stop at the sketch; do not widen the refactor mid-hunt.
 
+## Verify and ship
+
+Removing comments must not change behavior. After every deletion batch, run the project's unit tests before moving on — not once at the end. If a test fails, the removal broke something: fix the cause (restore the comment with its keep-list clause, complete the reshape, or repair the regression the removal exposed) and re-run until the suite is green. Never paper over a failure by skipping, weakening, or deleting the test.
+
+Only with the suite green: commit the changes and open the PR using the repository's `pr` skill. If no test suite exists, verify the changes another way (type-check, lint, build) and say so in the report.
+
 ## Constraint comments
 
 Comments saying `do not remove`, `do not change wording`, or `talk to X before changing` get one offer: the cheapest in-scope type, runtime, test, or CI lint that would enforce the constraint. Ask interactively; proceed without asking only when the caller pre-approved. If approved, encode the constraint then delete the comment. Otherwise delete it, report the constraint open, and sketch the out-of-scope enforcement work.
 
 ## Report
 
-State: deletion count, kept comments with their keep-list clause, `MUST KILL` flags with one line each, reshapes made, root-cause fixes, encoding offers and outcomes, constraints left open, and any work reported out of scope.
+State: deletion count, kept comments with their keep-list clause, `MUST KILL` flags with one line each, reshapes made, root-cause fixes, encoding offers and outcomes, constraints left open, test results (suite name, green status, any failures fixed and how), and any work reported out of scope.
