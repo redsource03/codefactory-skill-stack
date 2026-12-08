@@ -56,6 +56,15 @@
       "files": ["SKILL.md"]
     },
     {
+      "name": "retro-pr-stack",
+      "version": "1.0.0",
+      "files": [
+        "SKILL.md",
+        "references/diagnosis-catalog.md",
+        "references/report-format.md"
+      ]
+    },
+    {
       "name": "resiliency",
       "version": "1.0.0",
       "files": ["SKILL.md", "agents/resiliency.md"]
