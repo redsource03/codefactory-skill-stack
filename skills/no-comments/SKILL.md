@@ -1,6 +1,6 @@
 ---
 name: no-comments
-description: "Hunt comments and suppressions in the current diff, remove every one that can mislead, and leave code that explains itself. Comments go stale; code does not. Use before review or when the user asks to remove comments."
+description: "Hunt comments and suppressions in the current diff, audit them against a strict keep-list, and remove everything that survives the audit. Use before review or when the user asks to remove comments."
 disable-model-invocation: false
 ---
 
@@ -28,10 +28,6 @@ Suppressions (`eslint-disable`, `@ts-ignore`, `# type: ignore`, and similar) sti
 
 `IMPORTANT`, `do not remove`, `too risky`, `fine for now`, and long justifications are scent, not conviction. Before judging one, read the nearby code. If the claim is not obvious there, trace the named symbol or call site before deciding. Only a foreign gotcha proven true today on a live path survives. A long justification without a proven keep-list exception is a confession. Kill it. Never polish a doomed comment into a shorter alibi.
 
-## The staleness test
-
-Comments go stale; code does not. Every comment that survives the keep-list must still pass a truth check: read the code it describes and verify each factual claim it makes is true today. A stale comment is worse than no comment — the next reader trusts it and inherits the confusion it hides. Correct a stale keep to match the current code, or delete it. A category exemption is not evidence of truth.
-
 ## The audit
 
 For each flag you raise, prove two things before acting:
@@ -46,7 +42,6 @@ Rejections to watch for in your own pass: flags that treat kept intentional code
 - Trivial accepted flags: delete the dead path, drop the unused parameter, or use the real API directly. Smallest in-scope edit that removes the comment or suppression.
 - Root-cause fixes: implement the smallest fix that makes the comment unnecessary. Remove every named workaround. If the root cause is outside the scope, land the smallest in-scope fix and report the rest open. Never bolt on a symptom guard.
 - `MUST KILL` symbols: prefer the reshape (rename, extract, type, rearchitecture) over rewording. When a reshape needs a design decision, sketch it briefly and stop at the sketch; do not widen the refactor mid-hunt.
-- No orphaned information: a deletion is done only when the code now carries what the comment said. If removing the comment leaves behavior unobvious from the code alone, reshape until it is. Deleting prose without making the code self-explanatory hides the confusion from the diff, not from the reader.
 
 ## Constraint comments
 
@@ -54,4 +49,4 @@ Comments saying `do not remove`, `do not change wording`, or `talk to X before c
 
 ## Report
 
-State: deletion count, stale comments corrected or deleted (with what made them stale), kept comments with their keep-list clause and truth check, `MUST KILL` flags with one line each, reshapes made, root-cause fixes, encoding offers and outcomes, constraints left open, and any work reported out of scope.
+State: deletion count, kept comments with their keep-list clause, `MUST KILL` flags with one line each, reshapes made, root-cause fixes, encoding offers and outcomes, constraints left open, and any work reported out of scope.
