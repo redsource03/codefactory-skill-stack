@@ -37,7 +37,7 @@ It is designed to be invoked by a shell script that polls every N minutes. The s
 5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries a label from `orchestrator.blocked_guard.unblock_labels` (by default `ready-for-human`). Never add `in-progress` to a blocked issue; move to the next candidate.
 6. **Label immediately:** Once the issue is confirmed eligible (steps 3–5), add the `in-progress` label as the FIRST action — before branch setup, before reading the issue body or loop comment, and before running any skill. No other work happens on an unmarked issue, so a crash at any later step can never cause a double pickup. If adding the label fails (permissions, API error), abort this run without processing the issue and report the failure. **This label pins the run:** from this moment until step 10's reconciliation, the selected issue number is the single run identity. Every subsequent decision — which skill runs, which loop comment is read and updated, which label is replaced, what the report says — is about that one number. Never switch the working issue mid-run; if evidence contradicts the selected issue (wrong labels, mismatched loop comment, work belonging to another issue), stop and apply `Crash & Stale-State Recovery`.
 7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. **Substitution is mandatory:** `<n>` is a placeholder — replace it with the actual issue number before any git command or skill handoff (issue 42 → `feature/issue-42`). The literal string `feature/issue-<n>` (or anything containing `<` or `>`) must never reach a git command, a label, a comment, or a skill. Never commit to `main`, `master`, `develop`, or `trunk`.
-8. Run the configured skill for that issue's label — exactly the skill named in that label's config entry, for no other label — passing the issue number and branch info as context. Never run a skill mapped to a different label, and never let work from a previous session or another issue (e.g., findings quoted in context) substitute for the selected issue's stage.
+8. Run the configured skill for that issue's label — exactly the skill named in that label's config entry, for no other label — passing the issue number and branch info as context. Never run a skill mapped to a different label, and never let work from a previous session or another issue (e.g., findings quoted in context) substitute for the selected issue's stage. **Execute the stage skill in a subagent** (a child session with fresh context): the orchestrator's own conversation history — prior runs, other issues, accumulated reports — is NOT part of the subagent's context. Pass the subagent only the minimal package below. The stage's result is whatever the subagent's final report contains (see `Subagent Execution and Result Reporting`).
 9. Based on the skill's outcome, **replace** the stage label: apply the appropriate transition label (see `transitions` in config) and **remove the stage label that triggered the run** (`gh issue edit <number> --remove-label <stage-label>`). The issue must never carry both a consumed stage label and its successor. Also remove the `in-progress` label — the run is ending, so the pickup guard no longer applies.
 10. **Reconcile, then report:** before writing the report, verify the issue's final state matches the run's intended transition (re-read labels and the loop comment; see `Crash & Stale-State Recovery` if they don't). Fix any mismatch, then report results and exit.
 
@@ -151,6 +151,39 @@ Every skill uses this context to:
 - Comment on PRs: `gh pr comment <pr-number> --body "..."`
 - Manage labels: `gh issue edit 42 --add-label <next stage label from config> --remove-label <current stage label>`
 - Compare diffs: `git diff main...feature/issue-42`
+
+## Subagent Execution and Result Reporting
+
+**Every stage skill runs in a subagent** — a child session with fresh, isolated context. The orchestrator's conversation is never propagated to the subagent; only the task package below is. This keeps the subagent's context small and focused on the stage it must run, and keeps the orchestrator's context free of the subagent's working chatter.
+
+### The task package (what the subagent receives)
+
+Exactly these inputs, nothing else:
+
+- `issue` — the issue number
+- `branch` / `base_branch` — the resolved branch names
+- The skill to run — the stage's `skill` value from config (the subagent loads that skill itself)
+- The issue body (which carries the loop comment) — fetched fresh with `gh issue view <number> --json body`
+- A one-line instruction: run the skill to completion and end with the result marker (below)
+
+Never include: the orchestrator's prior runs, other issues' findings, accumulated reports, or any context the subagent does not need for THIS stage.
+
+### The result marker (how the orchestrator learns the outcome)
+
+The subagent MUST end its final report with a single machine-readable line:
+
+```
+STAGE_RESULT: success | failure — <one-line reason>
+```
+
+- `success` — the stage's skill completed its work (e.g., review passed, implement committed and PR created).
+- `failure` — the stage's skill ran but the work failed its check (e.g., review found blocking issues, tests failed).
+
+The marker is the ONLY channel the orchestrator uses to decide the transition: it maps `success`/`failure` to the current label's `transitions` entries in config, exactly as it would for an in-process skill run. The subagent's full report may add detail (findings, PR link, what changed) — useful for the run report — but never overrides or supplements the marker's condition.
+
+**Missing or ambiguous marker:** if the subagent's final report contains no `STAGE_RESULT:` line, or more than one, do NOT guess. Treat it as a crash: apply `Crash & Stale-State Recovery` rule 1 (release the `in-progress` claim, leave the issue at its stage label for the next run) and log the malformed report. A stage outcome is only ever established by an explicit marker.
+
+**Subagent lifecycle:** the subagent runs in the background and reports when it goes idle. Wait for its report before reconciling (Invocation step 10) — the orchestrator never transitions an issue based on a subagent that has not reported, and never starts a second subagent for the same issue while one is running.
 
 ## Loop Tracking
 
@@ -301,6 +334,8 @@ Issue #42: "Implement feature X"
   Branch: <integration branch>
 ```
 
+When the stage ran in a subagent (the default — see `Subagent Execution and Result Reporting`), include the subagent's one-line reason from its `STAGE_RESULT` marker in the report.
+
 ## Error Handling
 
 - If no eligible issues exist: report "No issues to pick up" and exit.
@@ -309,7 +344,8 @@ Issue #42: "Implement feature X"
 - If the issue body is corrupted (no loop comment): create one with `loop: 0`.
 - If `gh` is not available: report error and exit.
 - If a stage skill is not found: log the failure in the report, restore the stage label (remove `in-progress`), and leave the issue in place for the next run — do NOT apply the escalation label. Escalation (`orchestrator.roles.escalation` / `for-human-review`) is reserved for loop-limit exhaustion only (see `Loop Tracking`).
-- If a stage skill is not found: log the failure in the report, restore the stage label (remove `in-progress`), and leave the issue in place for the next run — do NOT apply the escalation label. Escalation (`orchestrator.roles.escalation` / `for-human-review`) is reserved for loop-limit exhaustion only (see `Loop Tracking`).
+- If a subagent's report lacks a valid `STAGE_RESULT:` marker (missing, duplicated, or ambiguous): treat it as a crash — release the `in-progress` claim, leave the issue at its stage label, and log the malformed report. Never infer the outcome from the subagent's prose.
+- If a subagent fails to start (spawn error, permissions): log it in the report and exit without transitioning — the issue stays at its stage label for the next run.
 - If a label removal fails during a transition (permissions, label already gone): retry once; if it still fails, log it in the report and remove the label on the next run before acting (a stale stage label must never be treated as fresh pickup — check the loop comment's `stage` field to disambiguate).
 - **Never resume or continue a previous session's run from its summary.** Each invocation starts a fresh run: query the tracker, select an issue, pin it (Invocation step 6), and derive every decision from live labels and config. A checkpoint summary is context, not state — if it disagrees with the tracker, the tracker wins (see `Crash & Stale-State Recovery`).
 - **Retry loops are generic:** any label with a `loop` entry in config behaves the same — on failure the configured `failure` transition applies and `loop` increments; the orchestrator picks the label up again (its `skill` may restart the pipeline). Once `loop >= max_iterations`, the stage's `loop.on_max_reached` label (or `orchestrator.roles.escalation`) is applied and no further retries happen.
