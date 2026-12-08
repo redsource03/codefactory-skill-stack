@@ -22,6 +22,7 @@ These are the only keeps. When unsure whether a keep applies, the comment dies:
 
 - Legal or license headers.
 - Non-obvious behavior forced by an external dependency, platform, vendor, or protocol we cannot reshape. A surprise in our own code is not on this list — mark the exact symbol `MUST KILL` for a rename, extract, type, or rearchitecture that makes the behavior obvious without prose.
+- Functionally load-bearing comments: annotations a tool, framework, or runtime reads to work. Docstrings or decorators consumed by code generation or schema tooling (MCP tool definitions, Pydantic field descriptions, OpenAPI/GraphQL schemas, OpenTelemetry annotations), parser directives (`# type:` stubs, `pyright`/`mypy` config blocks, `#nosec`, `@SuppressWarnings`), and metadata frameworks that carry semantics in prose (Javadoc-style tags the compiler or generator reads). Deleting these breaks the build or behavior. Verify the consumer before keeping: read the tool's docs or source, not the comment. If the annotation is load-bearing but the prose inside it is stale, correct the prose — the load-bearing form stays.
 - `// prettier-ignore` and formatting suppressions. Lint suppressions survive only when their rule is faulty, pedantic, or style-only.
 - Doc comments that define a public API contract.
 - Issue or RFC links that explain a constraint the code cannot express.
