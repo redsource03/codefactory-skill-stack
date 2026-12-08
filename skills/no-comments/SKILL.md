@@ -8,6 +8,8 @@ disable-model-invocation: false
 
 Do this work yourself. Never spawn a subagent for it — the hunt, the audit, and the fixes all happen in this session with fresh eyes.
 
+**Why we remove comments:** comments go stale; code does not. A stale comment is worse than no comment — the next reader trusts it and inherits the confusion it hides. Removal is aggressive because doubt is resolved by deletion: everything inside the scope is meat unless a keep-list clause proves otherwise.
+
 ## Scope
 
 Use the caller's files or diff if given. Otherwise use the current diff against the base branch, default `main`, including the working tree. Only code inside the scope is fair game.
