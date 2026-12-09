@@ -75,6 +75,16 @@ orchestrator:
     # "blocked by" edge whose blocker carries one of these labels is removed
     # (auto-unblock), so the dependent issue becomes eligible.
     unblock_labels: ["ready-for-human"]
+    # Dependency base branch: an auto-unblocked blocker awaiting a human merge
+    # is not really done — its code exists only on its integration branch.
+    # When a dependent issue starts under such a blocker, its branch is created
+    # from the blocker's integration branch and its PR must target that branch
+    # (see SKILL.md "Blocked-Issue Guardrail", step 4). Applies only on the
+    # default path: an explicit --base_branch / --integration_branch at
+    # invocation still wins. Set to false to branch and PR everything against
+    # branch.base regardless of unmerged blockers.
+    dependency_base:
+      enabled: true
 
   # Branch management: every skill invocation receives these.
   # An integration branch passed at invocation (--integration_branch=<name>,
@@ -100,7 +110,10 @@ orchestrator:
     # branch actually checked out, with <n> substituted (e.g., "feature/issue-42").
     # Never the raw pattern from branch.integration.
     branch: null
-    # The base branch for comparison (e.g., "main").
+    # The base branch for comparison and for PR targets (e.g., "main"). When
+    # the issue stacked on an auto-unblocked blocker whose PR is not merged
+    # yet, this is the BLOCKER's integration branch instead (see
+    # blocked_guard.dependency_base) — e.g., "feature/issue-41".
     base_branch: null
 
 # Each key is a label. The orchestrator queries GitHub for issues with these labels.

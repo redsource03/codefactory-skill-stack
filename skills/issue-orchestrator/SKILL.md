@@ -31,6 +31,7 @@ It is designed to be invoked by a shell script that polls every N minutes. The s
 
 - **Stage labels** — the keys of the `labels` section define the stages. Each entry's `skill`, `transitions`, and optional `loop` describe the stage. Adding a stage or renaming a label is a config-only change.
 - **`ready-for-human` (done, fixed contract)** — the ONLY label meaning "awaiting human review." It ends the agent pipeline; no stage ever runs on an issue carrying it, and a native blocker carrying it is auto-unblocked (see `Blocked-Issue Guardrail`). `orchestrator.roles.done` and `blocked_guard.unblock_labels` in config name this same label.
+- **Dependency base branches** — when an eligible issue has native blockers that are done by auto-unblock but NOT merged (their `ready-for-human` work still awaits a human merge), its integration branch starts from the blocker's integration branch, and its PR targets that branch instead of `branch.base` (see `Blocked-Issue Guardrail`, step 4). `orchestrator.blocked_guard.dependency_base.enabled` switches this off.
 - **`in-progress` (pickup guard, fixed contract)** — added immediately upon confirming an issue as eligible, as the first action of the run; issues carrying it are never re-picked and no stage runs on them. `orchestrator.roles.in_progress` in config names this same label.
 - **Escalation label** — `orchestrator.roles.escalation`; applied only when a looped stage reaches `max_iterations`. Config-driven like stage labels.
 - **Unblock labels** — `orchestrator.blocked_guard.unblock_labels` lists labels on a BLOCKER that mean "agent work is done" (see `Blocked-Issue Guardrail`).
@@ -44,9 +45,9 @@ It is designed to be invoked by a shell script that polls every N minutes. The s
 2. Query GitHub for issues matching any label in the `labels` section of config.
 3. Select one issue at random (stateless: no bias toward any issue).
 4. **Guard rail:** Skip the issue if it carries the `in-progress` label. This prevents picking up issues that are already being processed (e.g., if the orchestrator crashed mid-run).
-5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries a label from `orchestrator.blocked_guard.unblock_labels` (by default `ready-for-human`). Never add `in-progress` to a blocked issue; move to the next candidate.
+5. **Guard rail (blocked):** Skip the issue if it is blocked by any OPEN issue — native GitHub dependencies first, body-text fallback second (see `Blocked-Issue Guardrail`). Before checking, auto-unblock: drop any native "blocked by" edge whose blocker carries a label from `orchestrator.blocked_guard.unblock_labels` (by default `ready-for-human`). For each unblocked native blocker, resolve its dependency base branch before branch setup (see `Blocked-Issue Guardrail`, step 4). Never add `in-progress` to a blocked issue; move to the next candidate.
 6. **Label immediately:** Once the issue is confirmed eligible (steps 3–5), add the `in-progress` label as the FIRST action — before branch setup, before reading the loop counter comments, and before running any skill. No other work happens on an unmarked issue, so a crash at any later step can never cause a double pickup. If adding the label fails (permissions, API error), abort this run without processing the issue and report the failure. **This label pins the run:** from this moment until step 10's reconciliation, the selected issue number is the single run identity. Every subsequent decision — which skill runs, which loop comments are read and written, which label is replaced, what the report says — is about that one number. Never switch the working issue mid-run; if evidence contradicts the selected issue (wrong labels, mismatched loop comment, work belonging to another issue), stop and apply `Crash & Stale-State Recovery`.
-7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. **Substitution is mandatory:** `<n>` is a placeholder — replace it with the actual issue number before any git command or skill handoff (issue 42 → `feature/issue-42`). The literal string `feature/issue-<n>` (or anything containing `<` or `>`) must never reach a git command, a label, a comment, or a skill. Never commit to `main`, `master`, `develop`, or `trunk`.
+7. **Branch setup:** If an integration branch was provided at invocation (e.g., `--integration_branch=feature/int_upgrade`, optionally with `--base_branch=main`), **always use the provided branch as-is** — it overrides the `feature/issue-<n>` pattern, even if the branch already exists or diverges from the naming convention. Otherwise, generate the branch name from `config.yaml` (`feature/issue-<n>`) and create/checkout it. If the issue has a dependency base branch (see `Blocked-Issue Guardrail`, step 4) — and no integration branch was provided at invocation — create it from that branch instead of `branch.base`, and pass it as `base_branch` so every PR and diff in this run targets the dependency's branch. **Substitution is mandatory:** `<n>` is a placeholder — replace it with the actual issue number before any git command or skill handoff (issue 42 → `feature/issue-42`). The literal string `feature/issue-<n>` (or anything containing `<` or `>`) must never reach a git command, a label, a comment, or a skill. Never commit to `main`, `master`, `develop`, or `trunk`.
 8. Run the configured skill for that issue's label — exactly the skill named in that label's config entry, for no other label — passing the issue number and branch info as context. Never run a skill mapped to a different label, and never let work from a previous session or another issue (e.g., findings quoted in context) substitute for the selected issue's stage. **Execute the stage skill in a subagent** (a child session with fresh context): the orchestrator's own conversation history — prior runs, other issues, accumulated reports — is NOT part of the subagent's context. Pass the subagent only the minimal package below. The stage's result is whatever the subagent's final report contains (see `Subagent Execution and Result Reporting`).
 9. Based on the skill's outcome, **replace** the stage label: apply the appropriate transition label (see `transitions` in config) and **remove the stage label that triggered the run** (`gh issue edit <number> --remove-label <stage-label>`). The issue must never carry both a consumed stage label and its successor. Also remove the `in-progress` label — the run is ending, so the pickup guard no longer applies.
 10. **Reconcile, then report:** before writing the report, verify the issue's final state matches the run's intended transition (re-read labels and the latest loop counter comment; see `Crash & Stale-State Recovery` if they don't). Fix any mismatch, then report results and exit. **Reconciliation never writes to the issue body** — only labels and a new failure comment (when the run failed and a comment is warranted).
@@ -94,14 +95,33 @@ branch:
 
    Skip if ANY referenced blocker is `OPEN` and carries none of the `orchestrator.blocked_guard.unblock_labels` labels. Skip the body check entirely if native dependencies returned any blockers (native wins; do not double-penalize). The body text is documentation, not the enforcement mechanism — only native edges are removed in step 1; leave the body untouched.
 
+4. **Dependency base branch (auto-unblocked blockers only).** A native blocker that was auto-unblocked in step 1 carries an unblock label — by default `ready-for-human` — which means its agent pipeline finished and a human has not merged its work yet. A dependent that starts now must build ON the dependency's code, so its branch and PR must target the dependency's integration branch, NOT `branch.base`:
+
+   For each native blocker removed in step 1, resolve its branch name from the orchestrator's branch pattern (`branch.integration` with the blocker's issue number substituted; for a blocker whose work ran on an explicitly provided integration branch, the invocation-time name — when unknown, the pattern-derived name is the default). Then check the PR state for that branch:
+
+   ```bash
+   gh pr list --head feature/issue-<blocker-n> --state all --json number,state
+   ```
+
+   - **Open PR:** the dependency's work exists only on its integration branch. Set `base_branch` to the blocker's integration branch — create the dependent's branch from it (`git checkout -b feature/issue-<n> feature/issue-<blocker-n>`, fetching it from origin if needed), and the PR the pipeline creates MUST target it: `gh pr create --base feature/issue-<blocker-n> --head feature/issue-<n>`. Diffs (`git diff <base_branch>...<branch>`) then scope to the dependency's code — which is exactly what the check stages should review.
+   - **Merged PR:** the dependency's work is already on `branch.base` — nothing special; proceed with the normal base.
+   - **No PR at all, or only closed-without-merge PRs:** the blocker is marked done but its work exists nowhere concrete — unresolvable to a base branch. Treat it as blocking-in-practice: skip the issue and report it ("blocker #<n> is marked done but has no PR to stack on") rather than guessing a base.
+
+   If there are multiple such unmerged unblock blockers, each of their branches must be integrated (merge/cherry-pick) before the dependent's branch is created, so its PR base contains ALL of the dependency work; when in doubt, pick the deepest (latest-updated) unmerged blocker branch as the base and note the others in the run report for a human to reconcile at merge time.
+
+   Rules and boundaries:
+   - **Only auto-unblocked native blockers** participate. A body-text fallback blocker is not resolvable to a PR and never contributes a base branch — body-text blockers are documentation (see step 3).
+   - An **explicit `--base_branch`** at invocation overrides dependency bases; an explicit `--integration_branch` is used verbatim (its base is whatever was provided or `branch.base`). Dependency bases apply only on the default path.
+   - When `orchestrator.blocked_guard.dependency_base.enabled` is `false`, skip this step entirely — auto-unblock still removes the edges, but dependents branch and PR against `branch.base` as before.
+
 A blocked issue is left untouched: no `in-progress` label, no branch, no comment. Move to the next candidate issue from the same query. If every eligible issue is blocked or in-progress, report `"No unblocked issues to pick up"` and exit.
 
 Every skill invocation receives:
 - `issue` — the issue number (e.g., `42`)
 - `branch` — the integration branch name (e.g., `feature/issue-42`)
-- `base_branch` — the base branch (e.g., `main`)
+- `base_branch` — the base branch: the dependency's integration branch when the issue had auto-unblocked, unmerged blockers (see `Blocked-Issue Guardrail`, step 4); otherwise `branch.base` (e.g., `main`)
 
-**The `branch` value handed to a skill must be the resolved, concrete branch name — the exact string checked out in git.** The orchestrator's config describes `feature/issue-<n>` as a *pattern*; `<n>` is substituted with the issue number (`feature/issue-42`), and it is the substituted result that gets passed. Handing a skill the pattern itself is a bug: verify before invoking that `branch` contains no `<` or `>` characters and that `git branch --show-current` (or `git rev-parse --verify`) confirms the same name exists locally. If the branch doesn't exist under that exact name, create it from `branch.base` first — never pass an unexpanded pattern.
+**The `branch` value handed to a skill must be the resolved, concrete branch name — the exact string checked out in git.** The orchestrator's config describes `feature/issue-<n>` as a *pattern*; `<n>` is substituted with the issue number (`feature/issue-42`), and it is the substituted result that gets passed. Handing a skill the pattern itself is a bug: verify before invoking that `branch` contains no `<` or `>` characters and that `git branch --show-current` (or `git rev-parse --verify`) confirms the same name exists locally. If the branch doesn't exist under that exact name, create it from the resolved `base_branch` first — never pass an unexpanded pattern.
 
 Skills use this to:
 - Create PRs against `base_branch`
@@ -147,17 +167,17 @@ The `labels` keys are the complete set of stage names the orchestrator knows. Th
 Before invoking a skill, the orchestrator sets up the context:
 
 1. **Resolve the integration branch.** If one was provided at invocation, use it verbatim (checkout existing, or create from `branch.base`). Otherwise substitute `<n>` in `branch.integration` with the issue number to generate it (e.g., `feature/issue-42`, not the literal pattern). This is the only place the branch name is formed; every later step reuses this exact resolved string.
-2. **Create the branch** from `branch.base` (e.g., `git checkout -b feature/issue-42 main`).
+2. **Create the branch** from `base_branch` (e.g., `git checkout -b feature/issue-42 main`) — which is the dependency's integration branch when `Blocked-Issue Guardrail` step 4 resolved one, otherwise `branch.base` (e.g., `main`).
 3. **Pass to the skill** via environment variables or agent context — the resolved values only:
    ```yaml
    issue: 42
    branch: feature/issue-42
-   base_branch: main
+   base_branch: main        # or the dependency's branch, e.g. feature/issue-41
    ```
    Never pass the raw `feature/issue-<n>` pattern, and never wrap these in quotes or backticks inside commands that a skill will parse — the skill receives and uses the string as-is.
 
 Every skill uses this context to:
-- Create PRs: `gh pr create --base main --head feature/issue-42`
+- Create PRs: `gh pr create --base <base_branch> --head feature/issue-42` — the PR MUST target the `base_branch` received, never an inferred base: when the issue stacked on a dependency (see `Blocked-Issue Guardrail`, step 4), that is the dependency's integration branch, not `main`
 - Comment on PRs: `gh pr comment <pr-number> --body "..."`
 - Manage labels: `gh issue edit 42 --add-label <next stage label from config> --remove-label <current stage label>`
 - Compare diffs: `git diff main...feature/issue-42`
@@ -352,6 +372,7 @@ Uses `gh` CLI for all GitHub interactions:
 - `gh issue view <number> --json body` — READ ONLY for the blocked-issue guard rail's body-text fallback; never write the body
 - `gh issue view <number> --json blockedBy` — read native blocking dependencies (blocked-issue guard rail)
 - `gh issue edit <number> --remove-blocked-by <blocker>` — drop a native edge whose blocker carries an `orchestrator.blocked_guard.unblock_labels` label (auto-unblock)
+- `gh pr list --head <blocker-integration-branch> --state all --json number,state` — check whether an auto-unblocked blocker's branch has an OPEN PR (dependency base branch, see `Blocked-Issue Guardrail`, step 4)
 
 **Never use** `gh issue edit <number> --body <body>` or `--title` — the issue body and title are off-limits (see `Issue Body Is Off-Limits`).
 
@@ -367,6 +388,7 @@ Issue #42: "Implement feature X"
   Loop depth: <n>
   Result: SUCCESS
   Branch: <integration branch>
+  Base: <base_branch — the dependency's integration branch when stacked, otherwise branch.base>
 ```
 
 When the stage ran in a subagent (the default — see `Subagent Execution and Result Reporting`), include the subagent's one-line reason from its `STAGE_RESULT` marker in the report.
@@ -376,6 +398,7 @@ When the stage ran in a subagent (the default — see `Subagent Execution and Re
 - If no eligible issues exist: report "No issues to pick up" and exit.
 - If every eligible issue is blocked: report "No unblocked issues to pick up" and exit. Never start a blocked issue, even if it carries a trigger label.
 - If removing a native edge fails (permissions, blocker already unlinked): log the failure in the report and re-run the blocked check before deciding — do not silently treat the issue as unblocked.
+- If an auto-unblocked blocker has no OPEN PR (no PR, or only closed-without-merge PRs): treat it as blocking-in-practice — skip the issue and report it ("blocker #<n> is marked done but has no PR to stack on"). Never guess a base branch and never fall back to `branch.base` for an unresolvable blocker.
 - If the issue body is corrupted or missing: ignore it (the blocked-issue guard rail treats an absent `**Blocked by:**` line as no body blockers). NEVER write to the body to repair it; note the corruption in the run report for a human.
 - If a `LOOP TRACKING` comment is malformed (missing fields): treat the counter as 0 and let the next failure write a fresh, well-formed comment. Never edit or delete comments.
 - If `gh` is not available: report error and exit.
