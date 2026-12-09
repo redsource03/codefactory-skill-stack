@@ -69,7 +69,9 @@ orchestrator:
 
   # Blocked-issue guard rail: never start an issue blocked by open work.
   blocked_guard:
-    # Enforce the guard rail (check native "blocked by" deps + body-text fallback).
+    # Enforce the guard rail. BOTH dependency checks are mandatory on every
+    # run, in order: native "blocked by" edges, then the body-text
+    # "Blocked by:" line. An empty native result never skips the body check.
     enabled: true
     # Labels on a BLOCKER that mean "agent work is done": any native
     # "blocked by" edge whose blocker carries one of these labels is removed
