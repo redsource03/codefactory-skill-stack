@@ -3,57 +3,101 @@
     {
       "name": "code-review",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "code-simplify",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "codebase-design",
       "version": "1.0.0",
-      "files": ["SKILL.md", "DEEPENING.md", "DESIGN-IT-TWICE.md"]
+      "files": [
+        "SKILL.md",
+        "DEEPENING.md",
+        "DESIGN-IT-TWICE.md"
+      ]
     },
     {
       "name": "domain-modeling",
       "version": "1.0.0",
-      "files": ["SKILL.md", "ADR-FORMAT.md", "GLOSSARY-FORMAT.md"]
+      "files": [
+        "SKILL.md",
+        "ADR-FORMAT.md",
+        "GLOSSARY-FORMAT.md"
+      ]
+    },
+    {
+      "name": "feature-proposal",
+      "version": "1.0.0",
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "grill-with-docs",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "grilling",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "hunt-bugs",
       "version": "1.0.0",
-      "files": ["SKILL.md", "agents/hunt-bugs.md"]
+      "files": [
+        "SKILL.md",
+        "agents/hunt-bugs.md"
+      ]
     },
     {
       "name": "implement",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "issue-orchestrator",
       "version": "1.0.0",
-      "files": ["SKILL.md", "agents/openai.yaml", "config.yaml"]
+      "files": [
+        "SKILL.md",
+        "agents/openai.yaml",
+        "config.yaml"
+      ]
     },
     {
       "name": "no-comments",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "pr",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "resiliency",
+      "version": "1.0.0",
+      "files": [
+        "SKILL.md",
+        "agents/resiliency.md"
+      ]
     },
     {
       "name": "retro-pr-stack",
@@ -63,11 +107,6 @@
         "references/diagnosis-catalog.md",
         "references/report-format.md"
       ]
-    },
-    {
-      "name": "resiliency",
-      "version": "1.0.0",
-      "files": ["SKILL.md", "agents/resiliency.md"]
     },
     {
       "name": "set-me-up",
@@ -84,17 +123,26 @@
     {
       "name": "tdd",
       "version": "1.0.0",
-      "files": ["SKILL.md", "mocking.md", "tests.md"]
+      "files": [
+        "SKILL.md",
+        "mocking.md",
+        "tests.md"
+      ]
     },
     {
       "name": "to-spec",
       "version": "1.0.0",
-      "files": ["SKILL.md"]
+      "files": [
+        "SKILL.md"
+      ]
     },
     {
       "name": "to-tickets",
       "version": "1.0.0",
-      "files": ["SKILL.md", "agents/openai.yaml"]
+      "files": [
+        "SKILL.md",
+        "agents/openai.yaml"
+      ]
     }
   ]
 }
