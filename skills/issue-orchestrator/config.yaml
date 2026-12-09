@@ -15,6 +15,12 @@
 #     → ready-for-hardening → resiliency → ready-for-no-comments → no-comments
 #     → ready-for-human
 #
+# Loop Tracking (body is NEVER written — see SKILL.md "Issue Body Is Off-Limits"):
+# failed-loop counts are tracked via issue COMMENTS. The orchestrator posts a
+# "LOOP TRACKING" comment only on loop failure/budget events and reads the
+# newest such comment to get the counter. Stage transitions are label changes
+# only — never commented.
+#
 # Loops (retry budgets live ONLY on the failed-* fallback stages):
 #   - failed-hunt-bugs: implement retries up to 3 times, then escalate
 #   - failed-spec-review: implement retries up to 3 times, then escalate
