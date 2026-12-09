@@ -75,10 +75,11 @@ orchestrator:
     # "blocked by" edge whose blocker carries one of these labels is removed
     # (auto-unblock), so the dependent issue becomes eligible.
     unblock_labels: ["ready-for-human"]
-    # Dependency base branch: an auto-unblocked blocker awaiting a human merge
-    # is not really done — its code exists only on its integration branch.
-    # When a dependent issue starts under such a blocker, its branch is created
-    # from the blocker's integration branch and its PR must target that branch
+    # Dependency base branch: a done-but-unmerged blocker (native or
+    # body-text) awaiting a human merge is not really done — its code exists
+    # only on its integration branch. When a dependent issue starts under such
+    # a blocker, the blocker's integration branch OVERRIDES the base: the
+    # dependent's branch is created from it and its PR must target that branch
     # (see SKILL.md "Blocked-Issue Guardrail", step 4). Applies only on the
     # default path: an explicit --base_branch / --integration_branch at
     # invocation still wins. Set to false to branch and PR everything against
